@@ -85,6 +85,16 @@ pdn install custom --as remote --url https://example.org/rootfs.tar.xz
 
 Choose a local file, stdin (`-`) or an HTTP/HTTPS URL. Supported formats are `.tar`, `.tar.gz` and `.tar.xz`. Add `--sha256 <hex>` to verify the archive against a 64-digit hexadecimal SHA256 before extraction.
 
+## Import an OCI/Docker image
+
+Pull directly from Docker Hub, use `--mirror` for faster downloads, or import a local `docker save` or OCI layout tar. Choose one command and replace the example mirror URL with your own if applicable.
+
+```sh
+pdn install oci --as alpine-hub --image alpine:3.21
+pdn install oci --as alpine-fast --image alpine:3.21 --mirror https://mirror.example.org
+pdn install oci --as alpine-local --archive alpine.tar
+```
+
 ## Commands, binds and saved configuration
 
 ```sh

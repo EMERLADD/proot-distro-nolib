@@ -85,6 +85,28 @@ public class PdnDocumentsTest {
         assertSame(success, documents.installCustom("work", input, digest, listener));
         assertEquals(2, calls.get());
     }
+    @Test public void ociImportStagesArchiveAndCleansBeforeCompletion() throws Exception {
+        PdnRuntime runtime = runtime();
+        PdnResult success = result(true);
+        PdnDocuments documents = new PdnDocuments(runtime, (builder, listener) -> {
+            java.util.List<String> args = builder.command();
+            assertEquals(7, args.size());
+            assertEquals(java.util.Arrays.asList("install", "oci", "--as", "work", "--archive"), args.subList(1, 6));
+            assertArrayEquals(new byte[]{1, 2}, Files.readAllBytes(new File(args.get(6)).toPath()));
+            return success;
+        });
+        AtomicInteger completions = new AtomicInteger();
+        PdnListener listener = new PdnListener() {
+            public void onComplete(PdnResult result) { clean(runtime); completions.incrementAndGet(); }
+        };
+        ByteArrayInputStream input = new ByteArrayInputStream(new byte[]{1, 2}) {
+            public void close() { fail("Caller owns input"); }
+        };
+        assertThrows(IllegalArgumentException.class, () -> documents.installOci("../work", input, listener));
+        clean(runtime);
+        assertSame(success, documents.installOci("work", input, listener));
+        assertEquals(1, completions.get());
+    }
     @Test public void exportWritesCompletedBackupAndKeepsCallerStreamOpen() throws Exception {
         PdnRuntime runtime = runtime();
         PdnResult success = result(true);

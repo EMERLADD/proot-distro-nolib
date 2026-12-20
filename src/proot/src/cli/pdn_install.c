@@ -24,6 +24,7 @@
 #include "pdn_events.h"
 #include "pdn_json.h"
 #include "pdn_instance.h"
+#include "pdn_oci.h"
 #include "pdn_recovery.h"
 #include <sys/wait.h>
 
@@ -138,9 +139,9 @@ static int exists_distro(const char *name)
 
 #define CUSTOM_LIMIT (INT64_C(4) * 1024 * 1024 * 1024)
 
-static int is_custom(const struct distro *distro)
+static int is_generic(const struct distro *distro)
 {
-    return !strcmp(distro->name, "custom");
+    return !strcmp(distro->name, "custom") || !strcmp(distro->name, "oci");
 }
 
 struct transfer {
@@ -260,7 +261,7 @@ static int progress(void *context, curl_off_t total, curl_off_t current,
                     curl_off_t upload_total, curl_off_t uploaded)
 {
     struct transfer *transfer = context;
-    if (is_custom(transfer->distro)) {
+    if (is_generic(transfer->distro)) {
         pdn_events_progress((long long)transfer->size, total > 0 ? (long long)total : -1);
         return cancelled != 0;
     }
@@ -279,7 +280,7 @@ static int progress(void *context, curl_off_t total, curl_off_t current,
 static int download(const struct distro *distro, const char *url, const char *path)
 {
     struct stat st;
-    int custom = is_custom(distro);
+    int custom = is_generic(distro);
     int fd = open(path, O_RDWR | O_CREAT | (custom ? O_EXCL : 0) | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
     if (fd < 0) return system_error("file_io_failed", "cannot open download cache", errno) - 1;
     if (fstat(fd, &st) < 0) {
@@ -440,7 +441,7 @@ static int copy_archive(const struct distro *distro, const char *source, const c
     return copy_archive_at(distro, source, AT_FDCWD, destination);
 }
 
-static int verify_archive(const struct distro *distro, const char *path, char hex[65])
+static int verify_file(const char *path, const char *expected, off_t limit, int exact, char hex[65])
 {
     unsigned char digest[32], buffer[65536];
     struct stat st;
@@ -454,7 +455,7 @@ static int verify_archive(const struct distro *distro, const char *path, char he
     if (fstat(fd, &st) < 0) {
         int saved = errno; close(fd); return system_error("file_io_failed", "incorrect archive size", saved) - 1;
     }
-    if (!S_ISREG(st.st_mode) || (is_custom(distro) ? st.st_size > (off_t)distro->size : st.st_size != (off_t)distro->size)) {
+    if (!S_ISREG(st.st_mode) || (exact ? st.st_size != limit : st.st_size > limit)) {
         close(fd); return problem("archive_size_mismatch", "incorrect archive size");
     }
     mbedtls_md_init(&context);
@@ -476,8 +477,19 @@ static int verify_archive(const struct distro *distro, const char *path, char he
     if (cancelled) return -1;
     if (status) return problem("archive_hash_failed", "cannot hash archive");
     for (i = 0; i < sizeof(digest); i++) snprintf(hex + i * 2, 3, "%02x", digest[i]);
-    if (distro->sha256 && strcasecmp(hex, distro->sha256) != 0) return problem("archive_checksum_mismatch", "SHA256 mismatch; archive rejected");
+    if (expected && strcasecmp(hex, expected) != 0) return problem("archive_checksum_mismatch", "SHA256 mismatch; archive rejected");
     return 0;
+}
+
+static int verify_archive(const struct distro *distro, const char *path, char hex[65])
+{
+    return verify_file(path, distro->sha256, distro->size, !is_generic(distro), hex);
+}
+
+int pdn_verify_blob(const char *path, const char *expected)
+{
+    char digest[65];
+    return verify_file(path, expected, CUSTOM_LIMIT, 0, digest);
 }
 
 static int verify(const struct distro *distro, const char *path)
@@ -838,7 +850,7 @@ static int download_mirrors(const struct distro *distro, const struct mirror *mi
     return result;
 }
 
-static const char *safe_archive_path(const char *path)
+const char *pdn_safe_archive_path(const char *path)
 {
     const char *p, *start;
     if (!path) return NULL;
@@ -853,10 +865,10 @@ static const char *safe_archive_path(const char *path)
     }
 }
 
-static int convert_hardlink(struct archive_entry *entry)
+int pdn_convert_hardlink(struct archive_entry *entry)
 {
-    const char *target = safe_archive_path(archive_entry_hardlink(entry));
-    const char *name = safe_archive_path(archive_entry_pathname(entry)), *p;
+    const char *target = pdn_safe_archive_path(archive_entry_hardlink(entry));
+    const char *name = pdn_safe_archive_path(archive_entry_pathname(entry)), *p;
     size_t depth = 0;
     char *relative;
     if (!target || target[strlen(target) - 1] == '/' || !name || name[strlen(name) - 1] == '/' || !strcmp(target, name))
@@ -883,7 +895,7 @@ static int extract(const struct distro *distro, const char *path)
     size_t size;
     la_int64_t offset, total = 0;
     int status, result = -1, entries = 0;
-    int custom = is_custom(distro);
+    int custom = is_generic(distro);
     pdn_events_stage("extracting");
     if (!input || !output) { problem("out_of_memory", "out of memory"); goto done; }
     archive_read_support_filter_none(input);
@@ -910,9 +922,9 @@ static int extract(const struct distro *distro, const char *path)
             !archive_entry_hardlink(entry)) { problem("archive_unsupported", "unsupported archive entry"); goto done; }
         const char *name = archive_entry_pathname(entry);
         if (name && (!strcmp(name, ".") || !strcmp(name, "./")) && type == AE_IFDIR) continue;
-        if (!safe_archive_path(name)) { problem("archive_unsafe", "unsafe archive path"); goto done; }
+        if (!pdn_safe_archive_path(name)) { problem("archive_unsafe", "unsafe archive path"); goto done; }
         if (archive_entry_hardlink(entry)) {
-            if (convert_hardlink(entry) < 0) goto done;
+            if (pdn_convert_hardlink(entry) < 0) goto done;
             declared = 0;
         }
         archive_entry_set_perm(entry, (archive_entry_perm(entry) & 01777) | (type == AE_IFDIR ? 0700 : 0));
@@ -1070,12 +1082,12 @@ static int configure(const struct distro *distro, const struct mirror *mirror)
     char repositories[2048];
     const char *base = mirror->packages ? mirror->packages : mirror->base;
     int config = -1, extra = -1, result = -1, length;
-    int etc = is_custom(distro) ? open_directory_at(AT_FDCWD, "etc") :
+    int etc = is_generic(distro) ? open_directory_at(AT_FDCWD, "etc") :
         open("etc", O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     struct stat st;
     pdn_events_stage("configuring");
     if (etc < 0) return system_error("rootfs_configuration_failed", "missing etc directory", errno);
-    if (is_custom(distro)) {
+    if (is_generic(distro)) {
         result = seed_certificates(etc, 1);
     } else if (!strcmp(distro->name, "alpine")) {
         length = snprintf(repositories, sizeof(repositories), "%s/v3.24/main\n%s/v3.24/community\n", base, base);
@@ -1131,7 +1143,7 @@ static int configure(const struct distro *distro, const struct mirror *mirror)
     }
     if (result == 0) {
         int status = fstatat(etc, "resolv.conf", &st, AT_SYMLINK_NOFOLLOW);
-        if (status == 0 && is_custom(distro)) goto done;
+        if (status == 0 && is_generic(distro)) goto done;
         if (status < 0 && errno != ENOENT) result = system_error("rootfs_configuration_failed", "cannot inspect rootfs DNS configuration", errno);
         else if (status == 0 && S_ISLNK(st.st_mode) && unlinkat(etc, "resolv.conf", 0) < 0)
             result = system_error("rootfs_configuration_failed", "cannot replace rootfs DNS symlink", errno);
@@ -1177,15 +1189,18 @@ static int initialize_arch(void)
 }
 
 int pdn_install_as(const char *name, const char *local_archive, const char *mirror_name, const char *alias,
-                   const char *url, const char *sha256)
+                   const char *url, const char *sha256, const char *image)
 {
     struct distro distro;
     char digest[65];
     pdn_events_stage("preparing");
-    if (!strcasecmp(name, "custom")) {
-        if (!alias || mirror_name || !!url == !!local_archive)
+    int oci = !strcasecmp(name, "oci");
+    if ((image && (!oci || !*image)) || (oci && (sha256 || url || !!local_archive == !!image || !alias)))
+        return problem("invalid_argument", "oci requires --as NAME and exactly one of --archive or --image") != 0;
+    if (oci || !strcasecmp(name, "custom")) {
+        if (!oci && (!alias || mirror_name || !!url == !!local_archive))
             return problem("invalid_argument", "custom requires --as and one archive or URL") != 0;
-        distro = (struct distro){.name = "custom", .version = "unknown", .sha256 = sha256,
+        distro = (struct distro){.name = oci ? "oci" : "custom", .version = "unknown", .sha256 = sha256,
                                  .size = CUSTOM_LIMIT, .extracted_limit = CUSTOM_LIMIT, .timeout = 1800};
     } else if (find_distro(name, &distro) < 0) return problem("distro_unknown", "unknown distro; run pdn list --available") != 0;
     const char *instance_name = alias ? alias : distro.name;
@@ -1195,7 +1210,7 @@ int pdn_install_as(const char *name, const char *local_archive, const char *mirr
     size_t count = 0, i;
     while (count < 5 && mirrors[count].name) count++;
     int selected = -1, downloaded = 0;
-    if (mirror_name) {
+    if (mirror_name && !image) {
         for (i = 0; i < count; i++)
             if (!strcasecmp(mirror_name, mirrors[i].name)) { selected = (int)i; break; }
         if (selected < 0) return problem("mirror_invalid", "unknown mirror; run pdn mirrors") != 0;
@@ -1253,24 +1268,28 @@ int pdn_install_as(const char *name, const char *local_archive, const char *mirr
     printf("Installing %s %s (ARM64)...\n", distro.name, distro.version);
     fflush(stdout);
     if (pdn_recovery_phase(basefd, stage, archive ? "copying" : "downloading") < 0) goto restore;
-    if (archive) {
-        if (copy_archive(&distro, archive, "rootfs.tar.gz") != 0) goto restore;
-    } else if (url) {
-        if (download(&distro, url, "rootfs.tar.gz") != 0) goto restore;
-    } else {
-        downloaded = download_mirrors(&distro, mirrors, count, selected, "rootfs.tar.gz");
-        if (downloaded < 0) goto restore;
+    if (!image) {
+        if (archive) {
+            if (copy_archive(&distro, archive, "rootfs.tar.gz") != 0) goto restore;
+        } else if (url) {
+            if (download(&distro, url, "rootfs.tar.gz") != 0) goto restore;
+        } else {
+            downloaded = download_mirrors(&distro, mirrors, count, selected, "rootfs.tar.gz");
+            if (downloaded < 0) goto restore;
+        }
+        free(archive);
+        archive = realpath("rootfs.tar.gz", NULL);
+        if (pdn_recovery_phase(basefd, stage, "verifying") < 0) goto restore;
+        puts(distro.sha256 ? "Verifying SHA256..." : "Computing SHA256...");
+        if (!archive) { system_error("file_io_failed", "cannot resolve staged archive", errno); goto restore; }
+        if (cancelled || verify_archive(&distro, archive, digest) != 0 || cancelled) goto restore;
     }
-    free(archive);
-    archive = realpath("rootfs.tar.gz", NULL);
-    if (pdn_recovery_phase(basefd, stage, "verifying") < 0) goto restore;
-    puts(distro.sha256 ? "Verifying SHA256..." : "Computing SHA256...");
-    if (!archive) { system_error("file_io_failed", "cannot resolve staged archive", errno); goto restore; }
-    if (cancelled || verify_archive(&distro, archive, digest) != 0 || cancelled) goto restore;
     if (mkdir("rootfs", 0700) < 0 || chdir("rootfs") < 0) { system_error("file_io_failed", "cannot create extracted rootfs", errno); goto restore; }
-    puts("Extracting rootfs...");
+    if (!image) puts("Extracting rootfs...");
     if (pdn_recovery_phase(basefd, stage, "extracting") < 0) goto restore;
-    if (extract(&distro, archive) != 0 || cancelled) goto restore;
+    if (image) {
+        if (pdn_oci_pull(image, mirror_name, digest, &cancelled) || cancelled) goto restore;
+    } else if ((oci ? pdn_oci_import(archive, &cancelled) : extract(&distro, archive)) != 0 || cancelled) goto restore;
     if (pdn_recovery_phase(basefd, stage, "configuring") < 0) goto restore;
     if (configure(&distro, &mirrors[downloaded]) != 0 || cancelled) goto restore;
     if (!strcmp(distro.name, "arch") && initialize_arch() < 0) goto restore;
@@ -1278,7 +1297,7 @@ int pdn_install_as(const char *name, const char *local_archive, const char *mirr
     int instancefd = open(".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (instancefd < 0) { system_error("instance_metadata_failed", "cannot open staged instance", errno); goto restore; }
     /* Custom URLs may contain credentials. Record only the staged archive digest. */
-    int from_mirror = !local_archive && !url;
+    int from_mirror = !local_archive && !url && !image;
     int metadata_result = pdn_instance_create(instancefd, instance_name, distro.name, distro.version,
                                              digest, from_mirror ? "mirror" : "archive",
                                              from_mirror ? mirrors[downloaded].url : NULL);
@@ -1318,5 +1337,5 @@ done:
 
 int pdn_install(const char *name, const char *local_archive, const char *mirror_name)
 {
-    return pdn_install_as(name, local_archive, mirror_name, NULL, NULL, NULL);
+    return pdn_install_as(name, local_archive, mirror_name, NULL, NULL, NULL, NULL);
 }

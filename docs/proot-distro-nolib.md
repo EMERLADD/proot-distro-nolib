@@ -154,6 +154,26 @@ verify the archive against a 64-digit hexadecimal SHA256 before extraction.
 PDN adds DNS configuration and a CA bundle only where missing. It preserves
 existing configuration and package repositories.
 
+### Importing an OCI/Docker image
+
+```text
+pdn install oci --as <name> --image <ref> [--mirror <host|url>]
+pdn install oci --as <name> --archive <path|->
+```
+
+Use `--image` to pull from Registry v2 (for example, `alpine:3.21`). An optional
+`--mirror` host or URL overrides the registry endpoint. PDN handles Bearer
+token challenges and selects `linux/arm64` from multi-architecture indexes.
+Use `--archive` to read a `docker save` or OCI layout tar from a file or stdin (`-`).
+
+PDN applies layers from base to top. Supported layer formats are `.tar`,
+`.tar.gz` and `.tar.xz`. zstd is unsupported. A whiteout `.wh.<name>` removes
+the named entry from lower layers. An opaque marker `.wh..wh..opq` hides all
+lower-layer entries in that directory. Both preserve entries in the current layer.
+
+PDN fills in missing DNS configuration and CA bundles while preserving existing
+files and package repositories.
+
 ## Named instances, clone and rename
 
 ```sh

@@ -6,7 +6,7 @@ AAR 仅打包 PDN 所需原生组件，保留配置对象、异步任务、独�
 
 ## 产物与目录
 
-可通过 Maven Central 使用 `implementation("io.github.emerladd:pdn-engine:1.0.1")`，Kotlin 标准库自动传递；完整仓库配置见 [App 接入教程](android-embedding.md)。下面的文件名用于本地 AAR 和直接 ELF 接入。
+可通过 Maven Central 使用 `implementation("io.github.emerladd:pdn-engine:1.1.0")`，Kotlin 标准库自动传递；完整仓库配置见 [App 接入教程](android-embedding.md)。下面的文件名用于本地 AAR 和直接 ELF 接入。
 
 | 文件 | 内容 |
 | --- | --- |
@@ -203,6 +203,12 @@ ProcessBuilder offline = pdn.installAs("alpine", "ai-node", null, archiveFile);
 
 导入自定义 rootfs 时，`PdnRuntime` 提供 `installCustomArchive(alias, file)`、`installCustomUrl(alias, url)` 和 `installCustomFromStdin(alias)`，均返回 `ProcessBuilder`。可在末尾传入 `sha256` 字符串（64 位十六进制值）。
 
+导入 OCI/Docker 镜像时，以下 `PdnRuntime` 方法均返回 `ProcessBuilder`。
+
+- `installOciImage(alias, image, mirror = null)` 从 Registry v2 拉取镜像，可指定镜像站主机名或 URL。
+- `installOciArchive(alias, archive)` 从 `File` 读取 `docker save` 或 OCI 布局的 tar 包。
+- `installOciFromStdin(alias)` 从标准输入读取相同格式的归档。
+
 ## 复制和重命名
 
 ```kotlin
@@ -272,6 +278,8 @@ try (ParcelFileDescriptor fd = resolver.openFileDescriptor(inputUri, "r")) {
 ```
 
 FD 会被复制，SDK 关闭副本，不关闭传入 FD；副本与原 FD 共享当前位置。调用方提供的流不会被关闭，URI 打开的流由 SDK 关闭。传输从当前位置开始；流与 FD 必须保持有效，避免并发读写。线程中断可取消传输和原生操作，但文档提供者若阻塞且忽略中断，取消需等待它返回；这些接口不返回 `PdnTask`。
+
+`PdnDocuments.installOci(alias, input, listener)` 的重载接受 `InputStream` 或 `ParcelFileDescriptor`。使用文档 URI 时调用 `installOci(alias, resolver, uri, listener)`。三种调用均同步返回 `PdnResult`。
 
 输入先保存到宿主私有缓存的临时目录，再交给原生接口。三种输入均支持 `installCustom(alias, input, listener)`，可在 `listener` 前传入 `sha256`。使用 URI 时，将 `input` 换成 `resolver, uri`。备份先生成完整私有归档，成功后才打开 URI 输出并复制。需预留完整归档大小的额外私有缓存空间，正常完成、失败和可处理取消后清理暂存；进程被强杀或掉电后的遗留恢复暂未实现。
 

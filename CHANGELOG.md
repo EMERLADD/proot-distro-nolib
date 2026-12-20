@@ -2,6 +2,14 @@
 
 简体中文 | [English](CHANGELOG.en.md) · [返回 README](README.md)
 
+## v1.1.0 — 2026-12-21
+
+使用 `pdn install oci --as <name> --image <ref> [--mirror <host|url>]` 从 Registry v2 拉取 OCI/Docker 镜像，或使用 `pdn install oci --as <name> --archive <path|->` 从文件或标准输入导入 `docker save` 或 OCI 布局归档。
+
+拉取时从多架构索引中选择 `linux/arm64`，自动获取 Bearer 令牌，跨源重定向时不转发凭据。PDN 预先检查 OCI 清单，拒绝声明使用 zstd 的镜像，并逐层校验 OCI 镜像的 SHA-256 摘要。每层分两遍解包，先处理 `.wh.<name>` 和 `.wh..wh..opq`，再写入本层文件。`pdn recovery` 可清理崩溃后残留的临时文件。
+
+Android SDK 新增 `PdnRuntime.installOciImage`、`installOciArchive`、`installOciFromStdin` 和 `PdnDocuments.installOci` 重载。`PdnCatalog` 支持 `distro="oci"`。
+
 ## v1.0.1 — 2026-12-21
 
 支持通过 `pdn install custom --as <name> (--archive <path|-> | --url <http(s)://...>) [--sha256 <hex>]` 从本地文件、标准输入或 URL 导入自定义 rootfs。Android SDK 新增 `PdnRuntime.installCustom*` 和 `PdnDocuments.installCustom`。静态链接 `liblzma`（XZ Utils 5.8.5），在 `.tar`、`.tar.gz` 基础上增加 `.tar.xz` 支持。

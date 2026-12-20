@@ -6,8 +6,8 @@ android {
         applicationId = "org.example.pdnprobe"
         minSdk = 28
         targetSdk = 35
-        versionCode = 19
-        versionName = "1.0.1"
+        versionCode = 20
+        versionName = "1.1.0"
         ndk { abiFilters += "arm64-v8a" }
     }
     compileOptions {

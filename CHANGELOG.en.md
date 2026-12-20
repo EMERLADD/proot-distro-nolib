@@ -2,6 +2,14 @@
 
 [简体中文](CHANGELOG.md) | English · [README](README.en.md)
 
+## v1.1.0 — 2026-12-21
+
+Pull OCI/Docker images from Registry v2 with `pdn install oci --as <name> --image <ref> [--mirror <host|url>]`. Import a `docker save` or OCI layout archive from a file or stdin with `pdn install oci --as <name> --archive <path|->`.
+
+Registry pulls select `linux/arm64` from multi-architecture indexes, handle Bearer token authentication automatically and strip credentials on cross-origin redirects. PDN rejects OCI manifests that declare zstd layers up front and verifies each OCI layer’s SHA-256 digest. Two-pass extraction applies OCI whiteouts (`.wh.<name>` and `.wh..wh..opq`) before writing each layer’s files. Run `pdn recovery` to clean up temporary files after a crash.
+
+The Android SDK adds `PdnRuntime.installOciImage`, `installOciArchive`, `installOciFromStdin` and `PdnDocuments.installOci` overloads. `PdnCatalog` supports `distro="oci"`.
+
 ## v1.0.1 — 2026-12-21
 
 Import a custom rootfs from a file, stdin or a URL with `pdn install custom --as <name> (--archive <path|-> | --url <http(s)://...>) [--sha256 <hex>]`. Android adds `PdnRuntime.installCustom*` and `PdnDocuments.installCustom`. Statically linked `liblzma` (XZ Utils 5.8.5) adds `.tar.xz` support alongside `.tar` and `.tar.gz`.

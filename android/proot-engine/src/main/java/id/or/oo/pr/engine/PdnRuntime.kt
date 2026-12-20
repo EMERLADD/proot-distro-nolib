@@ -155,6 +155,34 @@ class PdnRuntime @JvmOverloads constructor(
         return processBuilder(args)
     }
 
+    @JvmOverloads
+    fun installOciImage(alias: String, image: String, mirror: String? = null): ProcessBuilder {
+        val args = mutableListOf("install", "oci", "--as", instanceName(alias), "--image", image)
+        require(validOciArgument(image)) { "Invalid OCI image" }
+        if (mirror != null) {
+            require(validOciArgument(mirror)) { "Invalid OCI mirror" }
+            if ("://" in mirror) {
+                require((mirror.startsWith("http://") || mirror.startsWith("https://")) &&
+                    !java.net.URI.create(mirror).host.isNullOrEmpty()) { "Invalid OCI mirror URL" }
+            }
+            args += listOf("--mirror", mirror)
+        }
+        return processBuilder(args)
+    }
+
+    private fun validOciArgument(value: String): Boolean =
+        value.isNotEmpty() && !value.startsWith("-") && value.none { it.isISOControl() || it.isWhitespace() }
+
+    fun installOciArchive(alias: String, archive: File): ProcessBuilder {
+        require(archive.path.isNotBlank() && '\u0000' !in archive.path) { "Invalid OCI archive path" }
+        return installOci(alias, archive.absolutePath)
+    }
+
+    fun installOciFromStdin(alias: String): ProcessBuilder = installOci(alias, "-")
+
+    private fun installOci(alias: String, path: String): ProcessBuilder =
+        processBuilder(listOf("install", "oci", "--as", instanceName(alias), "--archive", path))
+
     fun clone(sourceName: String, targetName: String): ProcessBuilder =
         processBuilder(listOf("clone", distroName(sourceName), instanceName(targetName)))
 

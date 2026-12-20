@@ -85,6 +85,16 @@ pdn install custom --as remote --url https://example.org/rootfs.tar.xz
 
 可从本地文件、标准输入（`-`）或 HTTP/HTTPS URL 导入。支持 `.tar`、`.tar.gz` 和 `.tar.xz`。可选参数 `--sha256 <hex>` 用于在解压前校验归档的 SHA256（64 位十六进制值）。
 
+## 导入 OCI/Docker 镜像
+
+可直接从 Docker Hub 拉取，通过 `--mirror` 指定镜像站加速，或导入本地 `docker save` 或 OCI 布局的 tar 包。按需选择一条命令，并将示例镜像站地址替换为实际地址。
+
+```sh
+pdn install oci --as alpine-hub --image alpine:3.21
+pdn install oci --as alpine-fast --image alpine:3.21 --mirror https://mirror.example.org
+pdn install oci --as alpine-local --archive alpine.tar
+```
+
 ## 执行、挂载与默认配置
 
 ```sh

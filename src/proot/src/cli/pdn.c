@@ -15,7 +15,7 @@
 #include "cli/pdn_exec_policy.h"
 
 #ifdef PDN_WITH_INSTALL
-int pdn_install_as(const char *name, const char *local_archive, const char *mirror_name, const char *alias, const char *url, const char *sha256);
+int pdn_install_as(const char *name, const char *local_archive, const char *mirror_name, const char *alias, const char *url, const char *sha256, const char *image);
 int pdn_mirrors(const char *name);
 int pdn_available(void);
 int pdn_cache(const char *name, int clearing, int json, int yes);
@@ -154,6 +154,8 @@ static int help(void)
     puts("pdn - proot-distro-nolib\n"
          "Usage:\n"
 #ifdef PDN_WITH_INSTALL
+         "  pdn install oci --as NAME --archive PATH|-\n"
+         "  pdn install oci --as NAME --image REF [--mirror HOST|URL]\n"
          "  pdn install custom --as NAME (--archive PATH|- | --url URL) [--sha256 HEX]\n"
          "  pdn install DISTRO [--name INSTANCE] [--mirror NAME | --archive PATH]\n"
          "  pdn mirrors [NAME] [--json]\n  pdn list --available [--json]\n"
@@ -618,12 +620,16 @@ static int dispatch(int argc, char *const argv[])
         if (equal(argv[1], "install")) {
             if (argc == 3 && (equal(argv[2], "--help") || equal(argv[2], "-h"))) return help();
             if (argc < 3) return fail("missing distro", "run list --available");
-            int custom = equal(argv[2], "custom");
-            const char *alias = NULL, *archive = NULL, *mirror = NULL, *url = NULL, *sha256 = NULL;
+            int custom = equal(argv[2], "custom"), oci = equal(argv[2], "oci");
+            const char *alias = NULL, *archive = NULL, *mirror = NULL, *url = NULL, *sha256 = NULL, *image = NULL;
             for (int i = 3; i < argc; i += 2) {
                 const char *option = argv[i];
+                if (oci && (equal(option, "--url") || equal(option, "--sha256")))
+                    return fail("oci uses internal manifest/blob digests and does not support", option);
+                if (!oci && equal(option, "--image")) return fail("only install oci supports", option);
                 if (i + 1 >= argc) return fail("missing option value", option);
-                if (equal(option, custom ? "--as" : "--name") && !alias) alias = argv[i + 1];
+                if (equal(option, (custom || oci) ? "--as" : "--name") && !alias) alias = argv[i + 1];
+                else if (equal(option, "--image") && !image) image = argv[i + 1];
                 else if (equal(option, "--archive") && !archive) archive = argv[i + 1];
                 else if (equal(option, "--mirror") && custom) return fail("custom does not support --mirror", option);
                 else if (equal(option, "--mirror") && !mirror) mirror = argv[i + 1];
@@ -634,6 +640,8 @@ static int dispatch(int argc, char *const argv[])
                 else return fail("unexpected or duplicate install option", option);
             }
             if (archive && mirror) return fail("unexpected or duplicate install option", "--mirror and --archive");
+            if (oci && !alias) return fail("oci requires --as NAME", "missing instance name");
+            if (oci && !!archive == !!image) return fail("oci requires exactly one of --archive or --image", "invalid source");
             if (custom && !alias) return fail("custom requires --as NAME", "missing instance name");
             if (custom && !!archive == !!url) return fail("custom requires exactly one of --archive or --url", "invalid source");
             if (archive && !*archive) return fail("empty archive path", "--archive");
@@ -647,7 +655,7 @@ static int dispatch(int argc, char *const argv[])
             }
             if (sha256 && (strlen(sha256) != 64 || strspn(sha256, "0123456789abcdefABCDEF") != 64))
                 return fail("expected exactly 64 hexadecimal characters", "--sha256");
-            return pdn_install_as(argv[2], archive, mirror, alias, url, sha256);
+            return pdn_install_as(argv[2], archive, mirror, alias, url, sha256, image);
         }
 #endif
         if (equal(argv[1], "login") || equal(argv[1], "exec") || equal(argv[1], "config")) return pdn_login(argc, argv);

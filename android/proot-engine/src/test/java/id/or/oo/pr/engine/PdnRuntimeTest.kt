@@ -265,6 +265,42 @@ class PdnRuntimeTest {
         }
     }
 
+    @Test fun ociInstallsPreserveImagesMirrorsAndArchiveSources() {
+        val host = host()
+        binaries(host)
+        val runtime = PdnRuntime(host)
+        val prefix = listOf("install", "oci", "--as", "_work.1")
+        val image = "registry.example:5000/team/app:latest"
+        val args = prefix + listOf("--image", image)
+        assertEquals(runtime.command(args), runtime.installOciImage("_work.1", image).command())
+        for (mirror in listOf("local", "http://localhost:5000", "https://mirror.example/cache")) {
+            assertEquals(runtime.command(args + listOf("--mirror", mirror)),
+                runtime.installOciImage("_work.1", image, mirror).command())
+        }
+        val archive = File("my image.tar")
+        assertEquals(runtime.command(prefix + listOf("--archive", archive.absolutePath)),
+            runtime.installOciArchive("_work.1", archive).command())
+        assertEquals(runtime.command(prefix + listOf("--archive", "-")),
+            runtime.installOciFromStdin("_work.1").command())
+    }
+
+    @Test fun ociInstallsValidateBeforeHostPreparation() {
+        val runtime = PdnRuntime(host())
+        assertThrows(IllegalArgumentException::class.java) { runtime.installOciImage("../work", "app") }
+        assertThrows(IllegalArgumentException::class.java) { runtime.installOciArchive("--help", File("image.tar")) }
+        assertThrows(IllegalArgumentException::class.java) { runtime.installOciFromStdin("a".repeat(129)) }
+        for (value in listOf("", " ", "-option", "a b", "a\tb", "a\u007f", "a\u0085", "a\u00a0b")) {
+            assertThrows(IllegalArgumentException::class.java) { runtime.installOciImage("work", value) }
+            assertThrows(IllegalArgumentException::class.java) { runtime.installOciImage("work", "app", value) }
+        }
+        for (mirror in listOf("ftp://host", "https://", "http:///path", "https://?q", "http://:80", "https://user@")) {
+            assertThrows(IllegalArgumentException::class.java) { runtime.installOciImage("work", "app", mirror) }
+        }
+        for (path in listOf("", "  ", "bad\u0000path")) {
+            assertThrows(IllegalArgumentException::class.java) { runtime.installOciArchive("work", File(path)) }
+        }
+    }
+
     @Test fun cloneAndRenameBuildIndependentLiteralCommands() {
         val host = host()
         binaries(host)

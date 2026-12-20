@@ -93,6 +93,20 @@ public class PdnCatalogJavaTest {
         assertNull(row.getDownloadSize());
         assertTrue(PdnCatalog.distributions(bytes("{\"version\":1,\"distributions\":[]}"), false).isEmpty());
     }
+    @Test public void ociArchiveMetadata() throws Exception {
+        String json = "{\"version\":1,\"distributions\":[{\"name\":\"guest\",\"rootfs\":\"/guest\","
+            + "\"instance\":{\"version\":1,\"id\":\"0123456789abcdef0123456789abcdef\","
+            + "\"name\":\"guest\",\"architecture\":\"aarch64\",\"source\":\"archive\","
+            + "\"distro\":\"oci\",\"distro_version\":\"unknown\",\"source_url\":\"\","
+            + "\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\","
+            + "\"created_at\":123}}]}";
+        for (String input : new String[]{json, json.replace("\"\"", "null")}) {
+            PdnInstanceInfo instance = PdnCatalog.distributions(bytes(input), false).get(0).getInstance();
+            assertEquals("oci", instance.getDistro());
+            assertNull(instance.getSourceUrl());
+        }
+    }
+
     @Test public void mirrorsHaveExplicitPriorityAndOfficialMarker() throws Exception {
         List<PdnMirrorInfo> rows = PdnCatalog.mirrorRows(bytes("{\"version\":1,\"mirrors\":[{\"distro\":\"debian\",\"name\":\"official\",\"base_url\":\"https://example.com/\",\"url\":\"https://example.com/rootfs.tar.gz\",\"priority\":0,\"official\":true}]}"));
         PdnMirrorInfo row = rows.get(0);

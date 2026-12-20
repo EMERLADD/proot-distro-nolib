@@ -6,7 +6,7 @@ The AAR packages PDN's native components and provides configuration objects, asy
 
 ## Artifacts and layout
 
-Use `implementation("io.github.emerladd:pdn-engine:1.0.1")` through Maven Central; the Kotlin standard library is transitive. See [App integration](android-embedding.en.md) for repository configuration. The filenames below apply to local AAR and direct ELF integration.
+Use `implementation("io.github.emerladd:pdn-engine:1.1.0")` through Maven Central; the Kotlin standard library is transitive. See [App integration](android-embedding.en.md) for repository configuration. The filenames below apply to local AAR and direct ELF integration.
 
 | File | Contents |
 | --- | --- |
@@ -203,6 +203,12 @@ Metadata lives in `.pdn-instance` inside the rootfs. Installation publishes only
 
 For custom rootfs archives, `PdnRuntime` returns a `ProcessBuilder` from `installCustomArchive(alias, file)`, `installCustomUrl(alias, url)` or `installCustomFromStdin(alias)`. Each accepts an optional final `sha256` string (64 hexadecimal digits).
 
+For OCI/Docker images, these `PdnRuntime` methods return a `ProcessBuilder`.
+
+- `installOciImage(alias, image, mirror = null)` pulls from Registry v2 via an optional mirror host or URL.
+- `installOciArchive(alias, archive)` reads a `docker save` or OCI layout tar from a `File`.
+- `installOciFromStdin(alias)` reads the same archive formats from stdin.
+
 ## Clone and rename
 
 ```kotlin
@@ -272,6 +278,8 @@ try (ParcelFileDescriptor fd = resolver.openFileDescriptor(inputUri, "r")) {
 ```
 
 Descriptors are duplicated and only the duplicate is closed; both share the current offset. Caller-supplied streams remain open, while URI streams are owned by the SDK. Transfer starts at the current position. Keep resources valid and avoid concurrent access. Thread interruption cancels transfer/native execution, but a provider ignoring interrupts may block cancellation until it returns. These methods do not return `PdnTask`.
+
+The synchronous `PdnDocuments.installOci(alias, input, listener)` overloads accept an `InputStream` or `ParcelFileDescriptor`. For a document URI, call `installOci(alias, resolver, uri, listener)`. All three return `PdnResult`.
 
 Input is staged in private cache before native processing. For all three input types, `installCustom(alias, input, listener)` accepts an optional `sha256` before `listener`. For a URI, pass `resolver, uri` in place of `input`. Backup completes a private archive before opening a URI destination. Reserve extra private cache space for a complete archive. Staging is removed on completion, failure and handled interruption; SIGKILL/power-loss recovery is not implemented.
 

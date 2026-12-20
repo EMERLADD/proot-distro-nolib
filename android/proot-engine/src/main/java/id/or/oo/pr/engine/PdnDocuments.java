@@ -37,6 +37,9 @@ public final class PdnDocuments {
     public PdnResult installCustom(String alias, InputStream input, String sha256, PdnListener listener) throws IOException, InterruptedException {
         return importing(input, file -> runtime.installCustomArchive(alias, file, sha256), listener);
     }
+    public PdnResult installOci(String alias, InputStream input, PdnListener listener) throws IOException, InterruptedException {
+        return importing(input, file -> runtime.installOciArchive(alias, file), listener);
+    }
     public PdnResult restore(String name, InputStream input, PdnListener listener) throws IOException, InterruptedException {
         return importing(input, file -> runtime.restore(name, file), listener);
     }
@@ -75,6 +78,9 @@ public final class PdnDocuments {
     public PdnResult installCustom(String alias, ContentResolver resolver, Uri uri, String sha256, PdnListener listener) throws IOException, InterruptedException {
         try (InputStream input = input(resolver, uri)) { return installCustom(alias, input, sha256, listener); }
     }
+    public PdnResult installOci(String alias, ContentResolver resolver, Uri uri, PdnListener listener) throws IOException, InterruptedException {
+        try (InputStream input = input(resolver, uri)) { return installOci(alias, input, listener); }
+    }
     public PdnResult restore(String name, ContentResolver resolver, Uri uri, PdnListener listener) throws IOException, InterruptedException {
         try (InputStream input = input(resolver, uri)) { return restore(name, input, listener); }
     }
@@ -94,6 +100,9 @@ public final class PdnDocuments {
     }
     public PdnResult installCustom(String alias, ParcelFileDescriptor descriptor, String sha256, PdnListener listener) throws IOException, InterruptedException {
         try (InputStream input = descriptorInput(descriptor)) { return installCustom(alias, input, sha256, listener); }
+    }
+    public PdnResult installOci(String alias, ParcelFileDescriptor descriptor, PdnListener listener) throws IOException, InterruptedException {
+        try (InputStream input = descriptorInput(descriptor)) { return installOci(alias, input, listener); }
     }
     public PdnResult restore(String name, ParcelFileDescriptor descriptor, PdnListener listener) throws IOException, InterruptedException {
         try (InputStream input = descriptorInput(descriptor)) { return restore(name, input, listener); }
