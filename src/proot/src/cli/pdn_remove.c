@@ -8,6 +8,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "pdn_dir.h"
 
 #include "cli/pdn_events.h"
 
@@ -22,9 +23,10 @@ static int same_entry(int parent, const char *name, const struct stat *opened)
     return 0;
 }
 
+/* The directory stream owns fd on entry to the loop. */
 static int remove_contents(int fd, dev_t device, int *removed)
 {
-    DIR *dir = fdopendir(dup(fd));
+    DIR *dir = pdn_fdopendir(fd);
     struct dirent *entry;
     int result = -1, saved;
     if (!dir) return -1;
@@ -47,10 +49,10 @@ static int remove_contents(int fd, dev_t device, int *removed)
         if (opened.st_dev != device || opened.st_ino != st.st_ino || opened.st_dev != st.st_dev) {
             close(child); errno = EXDEV; break;
         }
-        if (fchmod(child, opened.st_mode | S_IRWXU) < 0 || remove_contents(child, device, removed) < 0) {
+        if (fchmod(child, opened.st_mode | S_IRWXU) < 0) {
             saved = errno; close(child); errno = saved; break;
         }
-        close(child);
+        if (remove_contents(child, device, removed) < 0) break;
         if (!same_entry(fd, entry->d_name, &opened) || unlinkat(fd, entry->d_name, AT_REMOVEDIR) < 0) break;
         *removed = 1;
     }
@@ -89,7 +91,7 @@ int pdn_remove(const char *requested, int yes)
         code = saved == EWOULDBLOCK || saved == EAGAIN ? "operation_busy" : "lock_failed";
         message = "cannot acquire install/uninstall lock"; goto done;
     }
-    dir = fdopendir(dup(basefd));
+    dir = pdn_fdopendir(dup(basefd));
     if (!dir) goto system_error;
     for (;;) {
         errno = 0;
@@ -125,7 +127,7 @@ int pdn_remove(const char *requested, int yes)
         }
     }
     if (!same_entry(basefd, name, &root)) { message = "rootfs changed; refusing removal"; goto done; }
-    if (fchmod(rootfd, root.st_mode | S_IRWXU) < 0 || remove_contents(rootfd, root.st_dev, &removed) < 0 ||
+    if (fchmod(rootfd, root.st_mode | S_IRWXU) < 0 || remove_contents(dup(rootfd), root.st_dev, &removed) < 0 ||
         !same_entry(basefd, name, &root) || unlinkat(basefd, name, AT_REMOVEDIR) < 0) {
         saved = errno;
         fprintf(stderr, "pdn: uninstall incomplete: %s; remaining files kept at %s/%s\n",

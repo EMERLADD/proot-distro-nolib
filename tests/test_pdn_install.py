@@ -115,6 +115,15 @@ static DIR *test_opendir(const char *path) {{
     }}
     return opendir(path);
 }}
+static ssize_t test_write(int fd, const void *data, size_t size) {{
+    static int interrupted;
+    if (getenv("TEST_SHORT_CONFIG_WRITE")) {{
+        if (!interrupted) {{ interrupted = 1; errno = EINTR; return -1; }}
+        if (size > 7) size = 7;
+    }}
+    return write(fd, data, size);
+}}
+#define write test_write
 #define opendir test_opendir
 #define curl_easy_perform test_curl_perform
 #define fwrite test_fwrite
@@ -873,6 +882,9 @@ int main(int argc, char **argv) {{
         small = self.base / "small"
         small.mkdir()
         self.assertNotEqual(self.run_harness("extract-small", archive, cwd=small).returncode, 0)
+        bad = self.base / "slash.tar.gz"
+        make_archive(bad, [("bin/alias/", "hardlink", "bin/tool")])
+        self.assertNotEqual(self.run_harness("extract", bad, cwd=small).returncode, 0)
         for index, link in enumerate(("/host", "../host", "a/../host", "a//host", "a/./host", "same")):
             bad = self.base / f"link-{index}.tar.gz"
             make_archive(bad, [("same", "hardlink", link)])
@@ -914,6 +926,13 @@ int main(int argc, char **argv) {{
             process.communicate(timeout=10)
         self.assertFalse((self.roots / "arch").exists())
         self.assertFalse(list(self.roots.glob(".pdn-arch-*")))
+
+    def test_config_retries_interrupted_and_short_writes(self):
+        self.env["TEST_SHORT_CONFIG_WRITE"] = "1"
+        (self.base / "etc/apk").mkdir(parents=True)
+        result = self.run_harness("configure")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.base / "etc/resolv.conf").read_text(), "nameserver 223.5.5.5\nnameserver 1.1.1.1\n")
 
     def test_config_dns_and_certificate_paths(self):
         self.env["TEST_DISTRO"] = "debian"

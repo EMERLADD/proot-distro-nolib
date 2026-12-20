@@ -396,7 +396,7 @@ int main(int argc, char **argv) {
             runtime = subprocess.check_output([compiler, "-print-resource-dir"], text=True).strip()
             flags += [f"{runtime}/lib/linux/libclang_rt.profile-aarch64-android.a"]
         subprocess.run([compiler, *flags, str(source), *[str(cli / name) for name in
-                       ("pdn_backup.c", "pdn_config.c", "pdn_instance.c", "pdn_events.c")],
+                       ("pdn_backup.c", "pdn_recovery.c", "pdn_config.c", "pdn_instance.c", "pdn_events.c")],
                         "-Wl,--wrap=syscall", "-larchive", "-lz", "-o", str(cls.harness)], check=True)
         if os.environ.get("PDN_COVERAGE"):
             shutil.copy2(cls.harness, fixtures.PROJECT / "build/pdn-instance-operations-coverage-harness")

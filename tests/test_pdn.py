@@ -2,6 +2,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import resource
 import shutil
 import subprocess
 import tempfile
@@ -535,6 +536,18 @@ class PdnTests(unittest.TestCase):
             if process.poll() is None:
                 process.kill()
             process.communicate(timeout=10)
+
+    def test_uninstall_deep_tree_with_limited_fds(self):
+        if resource.getrlimit(resource.RLIMIT_NOFILE)[0] < 64:
+            self.skipTest("requires at least 64 available descriptors")
+        leaf = self.root.joinpath(*(["d"] * 40))
+        leaf.mkdir(parents=True)
+        (leaf / "file").touch()
+        result = subprocess.run([str(BINARY), "uninstall", "ubuntu", "--yes"],
+                                env=self.env, capture_output=True, text=True, timeout=20,
+                                preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64)))
+        self.good(result)
+        self.assertFalse(self.root.exists())
 
     def test_uninstall_permission_error(self):
         denied = self.root / "denied"

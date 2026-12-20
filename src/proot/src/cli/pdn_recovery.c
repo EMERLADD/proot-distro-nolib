@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include "pdn_dir.h"
 #include "pdn_events.h"
 #include "pdn_instance.h"
 #include "pdn_json.h"
@@ -277,7 +278,12 @@ static int walk(int fd, dev_t device, long long mount, unsigned depth, size_t *c
     if (interrupted) { errno = EINTR; return -1; }
     if (depth > 256 || mount < 0 || mount_id(fd) != mount) { errno = EINVAL; return -1; }
     if (flock(fd, LOCK_EX | LOCK_NB) < 0) return -1;
-    DIR *directory = fdopendir(openat(fd, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (removing) {
+        struct stat st;
+        if (fstat(fd, &st) < 0) return -1;
+        if ((st.st_mode & S_IRWXU) != S_IRWXU && fchmod(fd, st.st_mode | S_IRWXU) < 0) return -1;
+    }
+    DIR *directory = pdn_fdopendir(openat(fd, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
     if (!directory) return -1;
     int result = -1;
     for (;;) {
@@ -343,7 +349,7 @@ int pdn_recovery(const char *id, int clearing, int json)
     if (flock(lock, LOCK_EX | LOCK_NB) < 0) {
         failure(errno == EWOULDBLOCK || errno == EAGAIN ? "operation_busy" : "lock_failed", "cannot acquire recovery lock", errno); goto done;
     }
-    directory = fdopendir(openat(basefd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    directory = pdn_fdopendir(openat(basefd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     if (!directory) { failure("recovery_io_failed", "cannot inspect installation staging", errno); goto done; }
     char boot[37]; boot_id(boot);
     for (;;) {

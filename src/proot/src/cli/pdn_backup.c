@@ -14,10 +14,12 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include "pdn_dir.h"
 
 #include "pdn_events.h"
 #include "pdn_instance.h"
 #include "pdn_config.h"
+#include "pdn_recovery.h"
 
 char *pdn_rootfs_base(void);
 static volatile sig_atomic_t stopped;
@@ -109,9 +111,8 @@ static char *lookup(int fd, const char *name, int *count)
     struct dirent *entry;
     char *found = NULL;
     *count = 0;
-    if (scanfd < 0) { *count = -1; return NULL; }
-    dir = fdopendir(scanfd);
-    if (!dir) { saved = errno; close(scanfd); *count = -1; errno = saved; return NULL; }
+    dir = pdn_fdopendir(scanfd);
+    if (!dir) { *count = -1; return NULL; }
     for (;;) {
         errno = 0;
         entry = readdir(dir);
@@ -176,7 +177,7 @@ static int pack(struct archive *out, int dirfd, const char *prefix, dev_t device
     struct dirent *item;
     int result = -1;
     if (depth > 256) return problem("archive_limit_exceeded", "backup directory nesting exceeds limit");
-    dir = fdopendir(openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    dir = pdn_fdopendir(openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     if (!dir) return system_error("file_io_failed", "cannot read backup directory", errno);
     for (;;) {
         struct stat st, opened;
@@ -234,6 +235,7 @@ static int pack(struct archive *out, int dirfd, const char *prefix, dev_t device
             while (remaining > 0) {
                 if (stopped) goto entry_done;
                 size = read(fd, buffer, remaining < (off_t)sizeof(buffer) ? (size_t)remaining : sizeof(buffer));
+                if (size < 0 && errno == EINTR) continue;
                 if (size < 0) { system_error("file_io_failed", "cannot read backup data", errno); goto entry_done; }
                 if (!size) { problem("file_io_failed", "backup source changed while reading"); goto entry_done; }
                 if (archive_write_data(out, buffer, (size_t)size) != size) { archive_problem(out, 1); goto entry_done; }
@@ -305,7 +307,9 @@ static int unpack(int fd, const char *rootpath)
             const char *target = safe_path(archive_entry_hardlink(entry)), *p;
             char *relative;
             size_t depth = 0;
-            if (!target || excluded(target) || !strcmp(path, target)) { problem("archive_unsafe", "unsafe archive hardlink"); goto done; }
+            if (!target || excluded(target) || path[strlen(path) - 1] == '/' || !strcmp(path, target)) {
+                problem("archive_unsafe", "unsafe archive hardlink"); goto done;
+            }
             for (p = path; *p; p++) if (*p == '/') depth++;
             relative = malloc(depth * 3 + strlen(target) + 1);
             if (!relative) { problem("out_of_memory", "cannot allocate archive hardlink"); goto done; }
@@ -355,13 +359,33 @@ static int remove_stage(const char *path, const struct stat *st, int type, struc
     return remove(path);
 }
 
+/* Keep recovery metadata outside the tree populated by unpack(). */
+struct archive_stage {
+    char directory[64], root[80];
+};
+
+static int begin_stage(int basefd, struct archive_stage *stage, const char *target, const char *phase)
+{
+    if (pdn_recovery_begin(basefd, stage->directory, sizeof(stage->directory), target) < 0) return -1;
+    snprintf(stage->root, sizeof(stage->root), "%s/rootfs", stage->directory);
+    if (mkdirat(basefd, stage->root, 0700) < 0)
+        return system_error("file_io_failed", "cannot create staged rootfs", errno);
+    return pdn_recovery_phase(basefd, stage->directory, phase);
+}
+
+static void clean_stage(int basefd, const struct archive_stage *stage)
+{
+    if (*stage->directory && (fchdir(basefd) < 0 || nftw(stage->directory, remove_stage, 16, FTW_DEPTH | FTW_PHYS) < 0))
+        fprintf(stderr, "pdn: cannot clean staging directory: %s\n", stage->directory);
+}
+
 int pdn_archive(const char *name, const char *file, int restoring)
 {
     char *base = NULL, *resolved = NULL, *found = NULL, *rootpath = NULL;
     char *destination = NULL, *parent = NULL, *temp = NULL;
-    char stage[] = ".pdn-restore-XXXXXX";
+    struct archive_stage stage = {0};
     int basefd = -1, lock = -1, rootfd = -1, fd = -1, cwd = -1, outputfd = -1;
-    int count, staged = 0, result = 2, stream = !strcmp(file, "-");
+    int count, result = 2, stream = !strcmp(file, "-");
     struct stat st;
     struct sigaction action = {0}, old_int, old_term, old_pipe;
     struct archive *out = NULL;
@@ -399,10 +423,9 @@ int pdn_archive(const char *name, const char *file, int restoring)
         fd = stream ? dup(STDIN_FILENO) : open(file, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0 || fstat(fd, &st) < 0) { system_error("file_io_failed", "archive must be a readable regular file", errno); goto done; }
         if (!S_ISREG(st.st_mode) && !(stream && (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode)))) { problem("archive_invalid", "archive must be a readable regular file or input stream"); goto done; }
-        if (fchdir(basefd) < 0 || !mkdtemp(stage)) { system_error("file_io_failed", "cannot create restore directory", errno); goto done; }
-        staged = 1;
+        if (begin_stage(basefd, &stage, name, "extracting") < 0) goto done;
         if (asprintf(&rootpath, "%s/%s", resolved, name) < 0) { problem("out_of_memory", "cannot allocate restore path"); goto done; }
-        if (chdir(stage) < 0) { system_error("file_io_failed", "cannot enter restore directory", errno); goto done; }
+        if (fchdir(basefd) < 0 || chdir(stage.root) < 0) { system_error("file_io_failed", "cannot enter restore directory", errno); goto done; }
         if (unpack(fd, rootpath) < 0) { fail("invalid, unsafe or incomplete rootfs archive"); goto done; }
         if (lstat("bin", &st) < 0 || (!S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode))) {
             problem("archive_invalid", "archive does not contain a Linux rootfs at its top level"); goto done;
@@ -414,14 +437,14 @@ int pdn_archive(const char *name, const char *file, int restoring)
         if (metadata_result < 0) goto done;
         if (stopped) goto done;
         if (fchdir(basefd) < 0) { system_error("publish_failed", "cannot enter rootfs directory", errno); goto done; }
+        if (pdn_recovery_phase(basefd, stage.directory, "publishing") < 0) goto done;
         pdn_events_stage("publishing");
         free(found); found = lookup(basefd, name, &count);
         if (count < 0) { system_error("publish_failed", "cannot publish rootfs without replacing an existing entry", errno); goto done; }
-        if (count || syscall(SYS_renameat2, basefd, stage, basefd, name, 1) < 0) {
+        if (count || syscall(SYS_renameat2, basefd, stage.root, basefd, name, 1) < 0) {
             if (count > 0 || errno == EEXIST) problem("rootfs_exists", "cannot publish rootfs without replacing an existing entry");
             else system_error("publish_failed", "cannot publish rootfs without replacing an existing entry", errno); goto done;
         }
-        staged = 0;
         printf("Restored %s. Run: pdn login %s\n", name, name);
     } else {
         rootfd = openat(basefd, found, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -486,8 +509,7 @@ done:
     if (fd >= 0) close(fd);
     if (temp && fd >= 0 && outputfd >= 0) unlinkat(outputfd, temp, 0);
     if (outputfd >= 0) close(outputfd);
-    if (staged && fchdir(basefd) == 0 && nftw(stage, remove_stage, 16, FTW_DEPTH | FTW_PHYS) < 0)
-        fprintf(stderr, "pdn: could not clean restore staging directory: %s\n", stage);
+    clean_stage(basefd, &stage);
     if (cwd >= 0) { if (fchdir(cwd) < 0) result = 2; close(cwd); }
     if (rootfd >= 0) close(rootfd);
     if (lock >= 0) close(lock);
@@ -515,7 +537,7 @@ static int collect_links(int fd, const char *prefix, const char *oldroot,
                          const char *newroot, struct moved_link **links,
                          size_t *bytes, unsigned *entries, dev_t device, unsigned depth)
 {
-    DIR *dir = fdopendir(openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    DIR *dir = pdn_fdopendir(openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     int result = -1;
     if (!dir) return system_error("file_io_failed", "cannot inspect instance links", errno);
     if (depth > 256) { closedir(dir); return problem("archive_limit_exceeded", "instance nesting exceeds limit"); }
@@ -672,8 +694,8 @@ static int move_instance(const char *source, const char *target, int cloning)
 {
     char *base = NULL, *resolved = NULL, *found = NULL, *destination = NULL, *rootpath = NULL;
     int basefd = -1, lock = -1, rootfd = -1, cwd = -1, archivefd = -1, stagefd = -1;
-    int result = 2, count, staged = 0, config_changed = 0, metadata_changed = 0, keep_snapshots = 0;
-    char stage[] = ".pdn-clone-XXXXXX";
+    int result = 2, count, config_changed = 0, metadata_changed = 0, keep_snapshots = 0;
+    struct archive_stage stage = {0};
     char config_snapshot[80] = {0}, metadata_snapshot[80] = {0};
     struct stat st;
     struct moved_link *links = NULL;
@@ -713,9 +735,9 @@ static int move_instance(const char *source, const char *target, int cloning)
     if (migrate_options(&migrated, &options, rootpath, destination) < 0) goto done;
     if (cloning) {
         cwd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-        if (cwd < 0 || fchdir(basefd) < 0 || !mkdtemp(stage)) { system_error("file_io_failed", "cannot create clone staging directory", errno); goto done; }
-        staged = 1;
-        stagefd = openat(basefd, stage, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (cwd < 0) { system_error("file_io_failed", "cannot open current directory", errno); goto done; }
+        if (begin_stage(basefd, &stage, target, "copying") < 0) goto done;
+        stagefd = openat(basefd, stage.root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         if (stagefd < 0) { system_error("file_io_failed", "cannot open clone staging directory", errno); goto done; }
         archivefd = openat(stagefd, ".pdn-copy.tar", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
         out = archive_write_new();
@@ -727,13 +749,14 @@ static int move_instance(const char *source, const char *target, int cloning)
         if (archive_write_close(out) != ARCHIVE_OK) { archive_problem(out, 1); goto done; }
         archive_write_free(out); out = NULL;
         if (lseek(archivefd, 0, SEEK_SET) < 0 || fchdir(stagefd) < 0) { system_error("file_io_failed", "cannot read clone archive", errno); goto done; }
+        if (pdn_recovery_phase(basefd, stage.directory, "extracting") < 0) goto done;
         if (unpack(archivefd, destination) < 0) goto done;
         if (pdn_instance_relocate(stagefd, target, 1) < 0 || (has_config && pdn_options_save(stagefd, &migrated))) goto done;
         if (stopped) goto done;
+        if (pdn_recovery_phase(basefd, stage.directory, "publishing") < 0) goto done;
         pdn_events_stage("publishing");
         existing = lookup(basefd, target, &count); free(existing);
-        if (count || syscall(SYS_renameat2, basefd, stage, basefd, target, 1) < 0) { if (count > 0 || errno == EEXIST) problem("rootfs_exists", "destination instance already exists"); else system_error("publish_failed", "cannot publish cloned instance", errno); goto done; }
-        staged = 0;
+        if (count || syscall(SYS_renameat2, basefd, stage.root, basefd, target, 1) < 0) { if (count > 0 || errno == EEXIST) problem("rootfs_exists", "destination instance already exists"); else system_error("publish_failed", "cannot publish cloned instance", errno); goto done; }
     } else {
         if (fstat(rootfd, &st) < 0) { system_error("file_io_failed", "cannot inspect source instance", errno); goto done; }
         if (collect_links(rootfd, "", rootpath, destination, &links, &journal_bytes, &entries, st.st_dev, 0) < 0 || stopped) goto done;
@@ -774,7 +797,7 @@ done:
     if (out) archive_write_free(out);
     if (archivefd >= 0) close(archivefd);
     if (stagefd >= 0) close(stagefd);
-    if (staged && fchdir(basefd) == 0 && nftw(stage, remove_stage, 16, FTW_DEPTH | FTW_PHYS) < 0) fprintf(stderr, "pdn: cannot clean clone staging directory: %s\n", stage);
+    clean_stage(basefd, &stage);
     if (cwd >= 0) { if (fchdir(cwd) < 0) result = 2; close(cwd); }
     pdn_options_free(&options); pdn_options_free(&migrated);
     while (links) { struct moved_link *next = links->next; free(links->path); free(links->original); free(links->replacement); free(links); links = next; }

@@ -109,7 +109,7 @@ static char **copy_arguments(JNIEnv *env, jobjectArray values, const char *cmd) 
 
 static char **copy_environment(JNIEnv *env, jobjectArray values, int inherit) {
     size_t count = 0;
-    if (inherit) while (environ[count]) count++;
+    if (inherit && environ) while (environ[count]) count++;
     jsize updates = values ? (*env)->GetArrayLength(env, values) : 0;
     if (updates % 2) return NULL;
     char **result = calloc(count + (size_t)updates / 2 + 1, sizeof(char *));

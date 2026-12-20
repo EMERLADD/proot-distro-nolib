@@ -193,7 +193,7 @@ rename 直接移动目录，保留 ID、时间和来源；旧 rootfs 可继续�
 
 目标冲突拒绝覆盖；完全相同的实际名称拒绝操作，允许只改变大小写的 rename。两种操作持有全局安装锁和来源排他锁，活动实例返回 `operation_busy`，先退出会话。
 
-普通失败及 SIGINT/SIGTERM 在发布前回滚；rename 恢复链接和配置、元数据的原始字节与权限。回滚失败报告 `rollback_failed` 并保留恢复快照，按建议检查或恢复备份。SIGKILL、断电后的持久恢复尚未实现。
+普通失败及 SIGINT/SIGTERM 在发布前回滚；rename 恢复链接和配置、元数据的原始字节与权限。回滚失败报告 `rollback_failed` 并保留恢复快照，按建议检查或恢复备份。SIGKILL、断电后可用 `pdn recovery` 清理 clone 暂存，rename 需人工检查。
 
 ## 备份与恢复
 
@@ -211,7 +211,7 @@ pdn login ubuntu-copy
 
 restore 接受 rootfs 直接位于顶层的普通或 gzip tar，离线执行，不运行安装脚本或核验内置目录摘要。只能发布到配置的 rootfs 父目录，并要求新名称。上限为 100 万条目、单个普通文件 8 GiB、声明文件总数据 64 GiB；备份同限，深度最多 256。
 
-解压保护目录逃逸与通过软链接写入，归档硬链接转换为相对别名。普通失败及可处理取消清理部分输出；强制终止可能留下 `.pdn-backup-*`、`.pdn-restore-*`。发布要求宿主支持不覆盖 rename，失败时不退回覆盖目标。
+解压保护目录逃逸与通过软链接写入，归档硬链接转换为相对别名。普通失败及可处理取消清理部分输出；强制终止可能留下 `.pdn-backup-*`、`.pdn-install-*`。发布要求宿主支持不覆盖 rename，失败时不退回覆盖目标。
 
 ## 删除实例
 
@@ -255,7 +255,7 @@ PROOT_EMULATE_DEV_FULL=1 pdn login alpine
 PROOT_EMULATE_DEV_FULL=1 pdn exec alpine -- /bin/sh -c 'printf x > /dev/full'
 ```
 
-默认关闭；AAR 可设置返回的 ProcessBuilder 环境。启用后提供读零、写入 ENOSPC 的 guest 兼容行为，不创建 Android 内核设备；显式 bind 的其他文件保持原行为。会增加读写 syscall 追踪开销，仅覆盖常用同步、原生 64 位 guest I/O；读取可能最多返回 64 KiB 的短读，不支持 mmap，`preadv2` / `pwritev2` 返回 `EOPNOTSUPP`。
+默认关闭；AAR 可设置返回的 ProcessBuilder 环境。启用后提供读零、写入 ENOSPC 的 guest 兼容行为，不创建 Android 内核设备；显式 bind 的其他文件保持原行为。会增加读写 syscall 追踪开销，仅覆盖常用同步、原生 64 位 guest I/O；读取可能最多返回 64 KiB 的短读，不支持 mmap，`preadv2` / `pwritev2` 支持零标志，标志非零时返回 `EOPNOTSUPP`。
 
 ## 构建与产物
 
@@ -303,13 +303,13 @@ pdn recovery clear 0123456789abcdef0123456789abcdef --yes
 pdn recovery clear --yes
 ```
 
-先查询，再使用清单中的 ID 清理单个条目；不传 ID 时只清理能够确认已中断的安装暂存。清理不会继续解包或自动修复 Linux，也不会删除已发布 rootfs、项目目录或 `.pdn-downloads` 续传缓存。重复安装仍可复用下载缓存。
+先查询，再使用清单中的 ID 清理单个条目；不传 ID 时只清理能够确认已中断的安装、restore 或 clone 暂存。清理不会继续解包或自动修复 Linux，也不会删除已发布 rootfs、项目目录或 `.pdn-downloads` 续传缓存。重复安装仍可复用下载缓存。
 
 新安装使用随机 128 位 UUID（32 位小写十六进制）、PID、进程启动时钟计数及可用的 boot ID 标识任务，并持久保存目标和阶段。查询结果为 `interrupted`、`active` 或 `unknown`，附带判断原因。PID 相同而启动时间不同视为 PID 被复用；boot ID 不同表示来自上一次系统启动。原进程已经不存在时也可确认安装中断，但不单凭 `/proc` 的不存在报错判断：会用不发送信号的 `kill(pid, 0)` 再检查，活跃或权限不足时保留。身份信息或 `/proc` 读取不足、旧版本无记录、记录损坏或目录归属不明时保守报告 unknown，不自动删除。
 
 检查和清理均持有安装锁；安装、备份、clone/rename 或其他清理占用锁时返回 `operation_busy`。清理还检查暂存 rootfs 的会话锁：使用中的系统不得清理。删除不跟随符号链接，不跨挂载点，先检查所有选中目录，再进行删除；存储失败或取消仍可能留下部分暂存，按错误建议重新检查。此接口不会绕过宿主权限，挂载身份无法确认时拒绝删除。
 
-只处理本接口记录的原生安装暂存；旧安装暂存仅列出供检查。restore、clone/rename 的中断事务与 AAR 文档暂存恢复仍未实现，已发布系统的掉电损坏也不在修复范围。关闭或无法读取 boot ID 时，只有其他证据能够确认原进程不存在或身份不同才允许清理；无法确认时保留。
+旧安装暂存仅列出供检查。旧版 `.pdn-restore-*` 和 `.pdn-clone-*` 缺少恢复记录，不会列出或清理。rename 中断事务与 AAR 文档暂存恢复仍未实现，已发布系统的掉电损坏也不在修复范围。关闭或无法读取 boot ID 时，只有其他证据能够确认原进程不存在或身份不同才允许清理；无法确认时保留。
 
 ## 可选程序启动限制
 

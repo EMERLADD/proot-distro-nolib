@@ -156,8 +156,8 @@ hyphens. Conflicts are case insensitive. Clone generates a new ID/time and
 `source=clone`; rename preserves identity and provenance. Both migrate owned
 links and saved internal binds, recognize directory aliases, retain external
 binds, and refuse active sessions or existing destinations. Ordinary failures
-and handled cancellation roll back before publication; SIGKILL/power-loss
-recovery is not implemented. See [distribution management](pdn-distributions.en.md)
+and handled cancellation roll back before publication; after SIGKILL or power loss,
+`pdn recovery` can clean clone staging. Rename rollback requires manual review. See [distribution management](pdn-distributions.en.md)
 for copying limits and configuration behavior.
 
 ## Uninstalling a local rootfs
@@ -379,7 +379,7 @@ protection. Archive hardlinks become relative aliases as in the installer.
 Limits are 1,000,000 entries, 8 GiB per regular file and 64 GiB total declared
 file data. Backup imposes the same limits and a maximum directory depth of 256.
 Errors and handled SIGINT/SIGTERM remove partial output/staging; SIGKILL or power
-loss can leave `.pdn-backup-*` or `.pdn-restore-*` scratch entries. Successful
+loss can leave `.pdn-backup-*` or `.pdn-install-*` scratch entries. Successful
 publication requires the host's no-replace rename support; it fails instead of
 falling back to overwriting a destination.
 
@@ -444,7 +444,7 @@ For AAR hosts, set the variable on the returned `ProcessBuilder` environment bef
 
 When the native host `/dev/full` is absent or inaccessible, this supplies a guest compatibility device. It does not create an Android kernel device. Reads return zeros and writable writes fail with `ENOSPC`; descriptors retain identity across duplication and process inheritance. An explicit bind of another file over `/dev/full` retains its behavior. Ordinary files and `/dev/zero` are unaffected.
 
-Enabling compatibility adds read/write syscall tracing and has overhead. Default sessions retain their existing acceleration policy. This implements common synchronous device operations, not a complete virtual kernel; advanced asynchronous I/O interfaces are outside its supported scope. Emulated reads may return a short result of at most 64 KiB; callers must handle short reads normally. The emulation supports native 64-bit guest calls; `preadv2` and `pwritev2` return `EOPNOTSUPP`. The device cannot be memory-mapped. Host-side manager operations still need a real host `/dev/full` for that test.
+Enabling compatibility adds read/write syscall tracing and has overhead. Default sessions retain their existing acceleration policy. This implements common synchronous device operations, not a complete virtual kernel; advanced asynchronous I/O interfaces are outside its supported scope. Emulated reads may return a short result of at most 64 KiB; callers must handle short reads normally. The emulation supports native 64-bit guest calls; `preadv2` and `pwritev2` support zero flags and return `EOPNOTSUPP` for nonzero flags. The device cannot be memory-mapped. Host-side manager operations still need a real host `/dev/full` for that test.
 
 ## Download cache management
 
@@ -488,13 +488,13 @@ pdn recovery clear 0123456789abcdef0123456789abcdef --yes
 pdn recovery clear --yes
 ```
 
-Inspect first and use an ID from the list to clean one entry. Without an ID, only provably interrupted installation staging is removed. Cleanup does not resume extraction or repair Linux. Published rootfs, project directories and `.pdn-downloads` resume cache are preserved; retrying install may still reuse download cache.
+Inspect first and use an ID from the list to clean one entry. Without an ID, only provably interrupted install, restore or clone staging is removed. Cleanup does not resume extraction or repair Linux. Published rootfs, project directories and `.pdn-downloads` resume cache are preserved; retrying install may still reuse download cache.
 
-New installations persist a random 128-bit UUID (32 lowercase hexadecimal characters), PID, process start ticks, available boot ID, target and phase. Entries have interrupted, active or unknown status and a reason. A matching PID with different start ticks indicates PID reuse; a different boot ID indicates a previous system boot. A missing original process also proves interruption. A missing /proc entry alone is insufficient: a signal-free `kill(pid, 0)` probe checks existence; live or permission-denied owners are retained. Insufficient identity or /proc access, legacy records, damaged metadata and unproven ownership remain unknown and are retained.
+Install, restore and clone persist a random 128-bit UUID (32 lowercase hexadecimal characters), PID, process start ticks, available boot ID, target and phase. Entries have interrupted, active or unknown status and a reason. A matching PID with different start ticks indicates PID reuse; a different boot ID indicates a previous system boot. A missing original process also proves interruption. A missing /proc entry alone is insufficient: a signal-free `kill(pid, 0)` probe checks existence; live or permission-denied owners are retained. Insufficient identity or /proc access, legacy records, damaged metadata and unproven ownership remain unknown and are retained.
 
 Queries and cleanup hold the installation lock. Installation, backup, clone/rename or another cleanup can return operation_busy. A staging rootfs session lock also prevents deletion while in use. Cleanup does not follow symlinks or cross mounts, and checks all selected trees before deletion. Storage failure or cancellation may leave partial staging; inspect again following the error advice. Host permissions still apply; deletion is refused when mount identity cannot be verified.
 
-This covers recorded native install staging only; legacy installation directories are listed for manual review. Interrupted restore, clone/rename transactions and AAR document staging remain unsupported. Published-system damage after power loss is outside this repair scope. With an unavailable boot ID, cleanup requires other evidence proving that the original process is absent or has a different identity; unprovable state is retained.
+Legacy installation directories are listed for manual review. Older `.pdn-restore-*` and `.pdn-clone-*` directories lack recovery records and remain outside the list. Rename transactions and AAR document staging remain unsupported. Published-system damage after power loss is outside this repair scope. With an unavailable boot ID, cleanup requires other evidence proving that the original process is absent or has a different identity; unprovable state is retained.
 
 ## Optional program startup restrictions
 

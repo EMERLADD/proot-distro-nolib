@@ -283,6 +283,6 @@ List<PdnRecoveryEntry> entries = info.getEntries();
 PdnTask task = operations.start(pdn.clearRecovery(selectedId), listener);
 ```
 
-查询为同步方法，在工作线程调用。`pdn.recovery()` 返回 JSON 查询的 ProcessBuilder，`pdn.clearRecovery()` 清理全部明确中断的原生安装暂存，传入 ID 则只处理该条目；启动清理前由界面取得确认。快照不可修改，条目提供目录、ID、目标、阶段、PID、启动时钟计数、boot ID、创建时间、状态及原因，未知字段为 null。启动时钟计数不是 Unix 时间；创建时间为 Unix 秒。
+查询为同步方法，在工作线程调用。`pdn.recovery()` 返回 JSON 查询的 ProcessBuilder，`pdn.clearRecovery()` 清理全部明确中断的原生安装、restore 或 clone 暂存，传入 ID 则只处理该条目；启动清理前由界面取得确认。快照不可修改，条目提供目录、ID、目标、阶段、PID、启动时钟计数、boot ID、创建时间、状态及原因，未知字段为 null。启动时钟计数不是 Unix 时间；创建时间为 Unix 秒。
 
-`isInterrupted()` 仅说明安装身份判断，清理时仍重新拿锁并检查目录和会话；可能返回 `operation_busy` 或 `recovery_unsafe`。未知记录不自动删除。此接口不恢复原任务事件或会话，也不处理 restore、clone/rename 或文档选择器的私有暂存。详细规则见 [发行版管理](pdn-distributions.md#中断安装检查与清理)。
+`isInterrupted()` 仅说明安装身份判断，清理时仍重新拿锁并检查目录和会话；可能返回 `operation_busy` 或 `recovery_unsafe`。未知记录不自动删除。此接口不恢复原任务事件或会话，也不处理 rename 或文档选择器的私有暂存。详细规则见 [发行版管理](pdn-distributions.md#中断安装检查与清理)。

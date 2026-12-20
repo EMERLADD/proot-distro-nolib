@@ -88,6 +88,32 @@ public class PdnTerminalSessionJavaTest {
         assertFalse(one.isAlive()); assertFalse(two.isAlive()); assertEquals(1, fake.closes);
         assertEquals(Integer.valueOf(9), session.poll().getSignal());
     }
+    @Test(timeout = 3000) public void interruptedCloseEscalatesOnceAndAllowsLateReap() throws Exception {
+        Queue<Integer> sent = new ArrayDeque<>();
+        Fake fake = new Fake() {
+            int polls;
+            @Override public int[] poll(int pid) {
+                if (!states.isEmpty()) return super.poll(pid);
+                if (++polls == 2 || polls == 4) Thread.currentThread().interrupt();
+                return new int[]{0,0,0};
+            }
+            @Override public int signal(int pid, int signal) { sent.add(signal); return 0; }
+        };
+        PdnTerminalSession session = session(fake);
+        try {
+            assertThrows(IOException.class, session::close);
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+        assertArrayEquals(new Integer[]{15, 9}, sent.toArray(new Integer[0]));
+        assertTrue(session.isClosed());
+        session.close();
+        assertEquals(1, fake.closes);
+        assertNull(session.poll());
+        fake.states.add(new int[]{2,9,0});
+        assertEquals(Integer.valueOf(9), session.poll().getSignal());
+    }
     @Test public void signalFailureStillClosesDescriptor() throws Exception {
         Fake fake = new Fake() {
             @Override public int[] poll(int pid) { return new int[]{0,0,0}; }

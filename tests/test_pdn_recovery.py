@@ -86,6 +86,23 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual((self.roots / 'alpine/keep').read_text(), 'published')
         self.assertEqual((self.roots / '.pdn-downloads/keep').read_text(), 'cache')
 
+    def test_clear_readonly_directories(self):
+        stage, record = self.killed()
+        root = stage / 'rootfs'
+        mod = root / 'mod'
+        mod.mkdir(parents=True)
+        (mod / 'file').touch()
+        outside = self.base / 'outside'
+        outside.mkdir()
+        (mod / 'link').symlink_to(outside)
+        outside.chmod(0o500)
+        mod.chmod(0o555)
+        root.chmod(0o500)
+        result = self.invoke('clear', record['id'], '--yes')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(stage.exists())
+        self.assertEqual(outside.stat().st_mode & 0o777, 0o500)
+
     def test_running_installation_blocks_listing_and_cleanup(self):
         process, stage, record = self.installation()
         for args in [('list', '--json'), ('clear', record['id'], '--yes')]:
@@ -93,6 +110,46 @@ class RecoveryTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('cannot acquire recovery lock', result.stderr)
         self.assertTrue(stage.exists())
+
+    def test_restore_and_clone_lock_then_sigkill_cleanup(self):
+        source = self.roots / 'source'
+        (source / 'bin').mkdir(parents=True)
+        with (source / 'payload').open('wb') as payload:
+            payload.truncate(32 * 1024 * 1024)
+        for args in [('restore', 'target', '-'), ('clone', 'source', 'target')]:
+            with self.subTest(command=args[0]), subprocess.Popen(
+                    [str(BINARY), *args], env=self.env, stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as process:
+                try:
+                    deadline = time.monotonic() + 10
+                    while time.monotonic() < deadline:
+                        if process.poll() is not None:
+                            self.fail(process.stderr.read().decode())
+                        root = next(self.roots.glob('.pdn-install-*/rootfs'), None)
+                        if root:
+                            break
+                        time.sleep(.001)
+                    else:
+                        self.fail('no staged rootfs')
+                    process.send_signal(signal.SIGSTOP)
+                    for command in [('list', '--json'), ('clear', '--yes')]:
+                        result = self.invoke(*command)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn('cannot acquire recovery lock', result.stderr)
+                    self.assertTrue(root.is_dir())
+                finally:
+                    process.kill()
+                    process.wait(timeout=10)
+                entry, = self.listing()['entries']
+                self.assertEqual(entry['directory'], root.parent.name)
+                self.assertEqual(entry['target'], 'target')
+                self.assertEqual(entry['pid'], process.pid)
+                self.assertEqual(entry['status'], 'interrupted')
+                result = self.invoke('clear', entry['id'], '--yes')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(root.parent.exists())
+                self.assertFalse((self.roots / 'target').exists())
+                self.assertTrue((source / 'payload').exists())
 
     def test_pid_reuse_identity_and_matching_live_process(self):
         stage, record = self.killed()

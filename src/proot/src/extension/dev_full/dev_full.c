@@ -241,7 +241,8 @@ static int stat_enter(Tracee *tracee, const DevFullConfig *config, Sysnum num)
 	} else {
 		Reg path_arg = at ? SYSARG_2 : SYSARG_1;
 		int flags = at ? peek_reg(tracee, ORIGINAL, SYSARG_4) : 0;
-		status = read_string(tracee, guest, peek_reg(tracee, ORIGINAL, path_arg), sizeof(guest));
+		status = read_string(tracee, guest,
+			memory_address(tracee, peek_reg(tracee, ORIGINAL, path_arg)), sizeof(guest));
 		if (status <= 0 || status >= PATH_MAX)
 			return 0;
 		if (at && guest[0] == '\0' && (flags & AT_EMPTY_PATH)) {
@@ -347,9 +348,9 @@ static int syscall_enter(Tracee *tracee, const DevFullConfig *config)
 	case PR_pwrite64: writing = positioned = true; break;
 	case PR_readv: reading = vector = true; break;
 	case PR_writev: writing = vector = true; break;
-	case PR_preadv: reading = vector = positioned = true; break;
-	case PR_pwritev: writing = vector = positioned = true; break;
-	case PR_preadv2: case PR_pwritev2: case PR_lseek:
+	case PR_preadv: case PR_preadv2: reading = vector = positioned = true; break;
+	case PR_pwritev: case PR_pwritev2: writing = vector = positioned = true; break;
+	case PR_lseek:
 	case PR_ftruncate: case PR_ftruncate64: case PR_ioctl:
 	case PR_fsync: case PR_fdatasync: case PR_fallocate:
 		break;
@@ -366,8 +367,15 @@ static int syscall_enter(Tracee *tracee, const DevFullConfig *config)
 	    (writing && (flags & O_ACCMODE) == O_RDONLY))
 		return finish(tracee, -EBADF);
 	if (reading || writing) {
-		if (positioned && (int64_t) peek_reg(tracee, ORIGINAL, SYSARG_4) < 0)
-			return finish(tracee, -EINVAL);
+		if (positioned) {
+			int64_t offset = (int64_t) peek_reg(tracee, ORIGINAL, SYSARG_4);
+			bool v2 = num == PR_preadv2 || num == PR_pwritev2;
+			if (v2 && (int) peek_reg(tracee, ORIGINAL, SYSARG_6) != 0)
+				return finish(tracee, -EOPNOTSUPP);
+			/* v2 uses -1 for the current file position. */
+			if (offset < 0 && !(v2 && offset == -1))
+				return finish(tracee, -EINVAL);
+		}
 		if (vector)
 			result = vector_io(tracee, writing, address, count);
 		else if ((long) count < 0)
@@ -383,8 +391,6 @@ static int syscall_enter(Tracee *tracee, const DevFullConfig *config)
 		return finish(tracee, -ENODEV);
 	case PR_ioctl:
 		return finish(tracee, -ENOTTY);
-	case PR_preadv2: case PR_pwritev2:
-		return finish(tracee, -EOPNOTSUPP);
 	default:
 		return finish(tracee, -EINVAL);
 	}

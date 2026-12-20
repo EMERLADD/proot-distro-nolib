@@ -9,6 +9,7 @@
 
 #include "cli/pdn_config.h"
 #include "cli/pdn_events.h"
+#include "cli/pdn_json.h"
 
 #define CONFIG_LIMIT 65536
 
@@ -259,28 +260,15 @@ int pdn_options_clear(int rootfd)
     return fsync(rootfd) ? system_error("config_write_failed", "cannot sync config directory", errno) : 0;
 }
 
-static void json_string(const char *value)
-{
-    const unsigned char *p;
-    if (!value) { fputs("null", stdout); return; }
-    putchar('"');
-    for (p = (const unsigned char *)value; *p; p++) {
-        if (*p == '"' || *p == '\\') { putchar('\\'); putchar(*p); }
-        else if (*p < 32) printf("\\u%04x", *p);
-        else putchar(*p);
-    }
-    putchar('"');
-}
-
 void pdn_options_show(const PdnOptions *options)
 {
     int i;
     fputs("{\"bind\":[", stdout);
-    for (i = 0; i < options->bind_count; i++) { if (i) putchar(','); json_string(options->binds[i]); }
+    for (i = 0; i < options->bind_count; i++) { if (i) putchar(','); pdn_json_string(stdout, options->binds[i]); }
     fputs("],\"env\":[", stdout);
-    for (i = 0; i < options->env_count; i++) { if (i) putchar(','); json_string(options->env[i]); }
-    fputs("],\"user\":", stdout); json_string(options->user);
-    fputs(",\"work-dir\":", stdout); json_string(options->workdir);
+    for (i = 0; i < options->env_count; i++) { if (i) putchar(','); pdn_json_string(stdout, options->env[i]); }
+    fputs("],\"user\":", stdout); pdn_json_string(stdout, options->user);
+    fputs(",\"work-dir\":", stdout); pdn_json_string(stdout, options->workdir);
     puts("}");
 }
 

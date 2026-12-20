@@ -283,6 +283,13 @@ class InstanceModuleTests(unittest.TestCase):
         for field in ("distro", "distro_version", "sha256", "source_url"):
             self.assertIsNone(restored[field])
 
+    def test_metadata_size_limit(self):
+        original = self.original()
+        for size, status in ((4096, 0), (4097, 2)):
+            # Leading zeroes preserve the timestamp while padding a valid record.
+            self.file.write_text(original.replace("created_at=", "created_at=" + "0" * (size - len(original))))
+            self.assertEqual(self.invoke("read").returncode, status)
+
     def test_invalid_metadata_fields_and_record_boundaries(self):
         original = self.original()
         fields = dict(line.split("=", 1) for line in original.splitlines())

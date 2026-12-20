@@ -27,6 +27,7 @@ public final class PdnTerminalSession implements AutoCloseable {
     private final Bridge bridge;
     private final int fd;
     private final int pid;
+    private final Object closeLock = new Object();
     private boolean closed;
     private PdnTerminalStatus status;
 
@@ -120,20 +121,36 @@ public final class PdnTerminalSession implements AutoCloseable {
         signal(15);
         if (waitFor(500) == null) { signal(9); waitFor(); }
     }
+    /** On timeout the fd is closed, but poll() or waitFor() can still reap the child. */
     @Override public void close() throws IOException {
-        synchronized (this) { if (closed) return; }
-        boolean interrupted = Thread.interrupted();
-        IOException failure = null;
-        try {
-            for (;;) {
-                try { terminate(); break; }
-                catch (InterruptedException caught) { interrupted = true; }
+        synchronized (closeLock) {
+            if (isClosed()) return;
+            boolean interrupted = Thread.interrupted();
+            try {
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+                boolean killed = false;
+                signal(15);
+                while (poll() == null) {
+                    long remaining = deadline - System.nanoTime();
+                    if (!killed && remaining <= TimeUnit.MILLISECONDS.toNanos(500)) {
+                        signal(9);
+                        killed = true;
+                        continue;
+                    }
+                    if (remaining <= 0) throw new IOException("Timed out waiting for terminal child " + pid);
+                    try {
+                        TimeUnit.NANOSECONDS.sleep(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(10)));
+                    } catch (InterruptedException caught) {
+                        interrupted = true;
+                    }
+                }
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt();
+                synchronized (this) {
+                    closed = true;
+                    bridge.close(fd);
+                }
             }
-        } catch (IOException caught) { failure = caught; }
-        synchronized (this) {
-            if (!closed) { closed = true; bridge.close(fd); }
         }
-        if (interrupted) Thread.currentThread().interrupt();
-        if (failure != null) throw failure;
     }
 }

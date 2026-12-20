@@ -836,7 +836,8 @@ static int convert_hardlink(struct archive_entry *entry)
     const char *name = safe_archive_path(archive_entry_pathname(entry)), *p;
     size_t depth = 0;
     char *relative;
-    if (!target || !name || !strcmp(target, name)) return problem("archive_unsafe", "unsafe archive hardlink");
+    if (!target || !name || name[strlen(name) - 1] == '/' || !strcmp(target, name))
+        return problem("archive_unsafe", "unsafe archive hardlink");
     for (p = name; *p; p++) if (*p == '/') depth++;
     relative = malloc(depth * 3 + strlen(target) + 1);
     if (!relative) return problem("out_of_memory", "out of memory");
@@ -909,11 +910,19 @@ static int write_config(int parent, const char *name, const char *text)
 {
     int fd = openat(parent, name, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
     size_t size = strlen(text);
-    int result;
+    int result = 0;
     if (fd < 0) return system_error("rootfs_configuration_failed", "cannot write rootfs network configuration", errno);
-    errno = 0;
-    result = write(fd, text, size) == (ssize_t)size ? 0 : -1;
-    if (result < 0) system_error("rootfs_configuration_failed", "cannot write rootfs network configuration", errno);
+    while (size) {
+        if (cancelled) { result = -1; break; }
+        ssize_t n = write(fd, text, size);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            result = system_error("rootfs_configuration_failed", "cannot write rootfs network configuration", n ? errno : EIO);
+            break;
+        }
+        text += n;
+        size -= (size_t)n;
+    }
     if (close(fd) < 0) { if (!result) system_error("rootfs_configuration_failed", "cannot write rootfs network configuration", errno); result = -1; }
     return result;
 }

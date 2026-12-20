@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <linux/stat.h>
 #include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -93,6 +94,11 @@ static void metadata(void) {
     struct stat st; struct statx sx; int fd = full(O_RDWR);
     CHECK(stat("/dev/full", &st) == 0); identity(&st);
     CHECK(lstat("/dev/full", &st) == 0); identity(&st);
+#if defined(__aarch64__)
+    const char *tagged = (const char *)((uintptr_t)"/dev/full" | (UINT64_C(0xab) << 56));
+    memset(&st, 0, sizeof(st));
+    CHECK(syscall(SYS_newfstatat, AT_FDCWD, tagged, &st, 0) == 0); identity(&st);
+#endif
     CHECK(fstat(fd, &st) == 0); identity(&st);
     CHECK(syscall(SYS_statx, AT_FDCWD, "/dev/full", 0, STATX_BASIC_STATS, &sx) == 0);
     CHECK(S_ISCHR(sx.stx_mode)); CHECK(sx.stx_rdev_major == 1 && sx.stx_rdev_minor == 7);
@@ -154,8 +160,14 @@ static void paths(void) {
 
 static void transfers(void) {
     int fd = full(O_RDWR); unsigned char buf[8]; struct iovec vec = {buf, sizeof(buf)};
-    ERROR(syscall(SYS_preadv2, fd, &vec, 1, 0, 0, 0), EOPNOTSUPP);
-    ERROR(syscall(SYS_pwritev2, fd, &vec, 1, 0, 0, 0), EOPNOTSUPP);
+    memset(buf, 42, sizeof(buf));
+    CHECK(syscall(SYS_preadv2, fd, &vec, 1, 123L, 0, 0) == sizeof(buf)); zeros(buf, sizeof(buf));
+    ERROR(syscall(SYS_pwritev2, fd, &vec, 1, 123L, 0, 0), ENOSPC);
+    CHECK(syscall(SYS_preadv2, fd, &vec, 1, -1L, 0, 0) == sizeof(buf));
+    ERROR(syscall(SYS_pwritev2, fd, &vec, 1, -1L, 0, 0), ENOSPC);
+    ERROR(syscall(SYS_preadv2, fd, &vec, 1, -2L, 0, 0), EINVAL);
+    ERROR(syscall(SYS_preadv2, fd, &vec, 1, 0, 0, 0x40000000), EOPNOTSUPP);
+    ERROR(syscall(SYS_pwritev2, fd, &vec, 1, 0, 0, 0x40000000), EOPNOTSUPP);
     int ordinary = open("transfer", O_RDWR | O_CREAT | O_TRUNC, 0600); CHECK(ordinary >= 0);
     CHECK(write(ordinary, "payload", 7) == 7); CHECK(lseek(ordinary, 0, SEEK_SET) == 0);
     ERROR(sendfile(fd, ordinary, NULL, 1), EINVAL); ERROR(sendfile(ordinary, fd, NULL, 1), EINVAL);

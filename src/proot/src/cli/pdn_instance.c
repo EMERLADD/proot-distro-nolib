@@ -60,14 +60,14 @@ int pdn_instance_read(int rootfd, struct pdn_instance *instance)
     int fd = openat(rootfd, ".pdn-instance", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return errno == ENOENT ? 0 : -1;
     if (fstat(fd, &st) < 0) goto failed;
-    if (!S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 4096) { errno = EINVAL; goto failed; }
-    while (used < sizeof(buffer) - 1) {
-        ssize_t bytes = read(fd, buffer + used, sizeof(buffer) - 1 - used);
+    if (!S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size >= (off_t)sizeof(buffer)) { errno = EINVAL; goto failed; }
+    while (used < sizeof(buffer)) {
+        ssize_t bytes = read(fd, buffer + used, sizeof(buffer) - used);
         if (bytes < 0) { if (errno == EINTR) continue; goto failed; }
         if (!bytes) break;
         used += (size_t)bytes;
     }
-    if (used != (size_t)st.st_size || used == 4096 || memchr(buffer, 0, used) || buffer[used - 1] != '\n') {
+    if (used != (size_t)st.st_size || memchr(buffer, 0, used) || buffer[used - 1] != '\n') {
         errno = EINVAL; goto failed;
     }
     close(fd);

@@ -65,7 +65,7 @@ class ArchiveTests(unittest.TestCase):
                 source = self.archive(name + ".tar.gz", entries)
                 self.invoke_error(code, "restore", "saved", source)
                 self.assertFalse((self.root.parent / "saved").exists())
-                self.assertEqual(list(self.root.parent.glob(".pdn-restore-*")), [])
+                self.assertEqual(list(self.root.parent.glob(".pdn-install-*")), [])
         huge = self.entry("huge")[0]
         huge.size = 9 * 1024**3
         archive.write_bytes(huge.tobuf() + bytes(1024))
@@ -121,7 +121,7 @@ class ArchiveTests(unittest.TestCase):
         self.assertTrue((restored / 'root/broken').is_symlink())
         self.good(self.invoke('exec', 'saved', '--', '/bin/sh', '-c', 'echo restored; /bin/busybox id -u'), 'restored\n0\n')
         self.assertEqual((self.root / 'root/data').read_bytes(), payload)
-        self.assertEqual(list(self.root.parent.glob('.pdn-restore-*')), [])
+        self.assertEqual(list(self.root.parent.glob('.pdn-install-*')), [])
 
     def test_guest_hardlinks_survive_rootfs_move(self):
         self.good(self.invoke('exec', 'ubuntu', '--', '/bin/sh', '-c',
@@ -225,11 +225,16 @@ class ArchiveTests(unittest.TestCase):
             archive = self.archive(f'unsafe-{i}.tar.gz', entries)
             self.assertNotEqual(self.invoke('restore', 'unsafe', str(archive)).returncode, 0)
             self.assertFalse((self.root.parent / 'unsafe').exists())
-            self.assertEqual(list(self.root.parent.glob('.pdn-restore-*')), [])
+            self.assertEqual(list(self.root.parent.glob('.pdn-install-*')), [])
             self.assertEqual(outside.read_text(), 'keep')
         raw = self.base / 'huge.tar'
         raw.write_bytes(huge.tobuf() + bytes(1024))
         self.assertNotEqual(self.invoke('restore', 'unsafe', str(raw)).returncode, 0)
+
+    def test_restore_rejects_hardlink_with_trailing_slash(self):
+        archive = self.archive('slash.tar.gz', [self.entry('bin/tool', b'data'),
+                                               self.entry('bin/alias/', kind=tarfile.LNKTYPE, target='bin/tool')])
+        self.invoke_error('archive_unsafe', 'restore', 'slash', archive)
 
     def test_restore_filters_config_and_converts_hardlinks(self):
         entries = [self.entry('./', kind=tarfile.DIRTYPE), self.entry('./bin/', kind=tarfile.DIRTYPE),
@@ -284,7 +289,7 @@ class ArchiveTests(unittest.TestCase):
                                        env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             try:
                 parent = self.base if command == 'backup' else self.root.parent
-                pattern = '.pdn-backup-*' if command == 'backup' else '.pdn-restore-*'
+                pattern = '.pdn-backup-*' if command == 'backup' else '.pdn-install-*'
                 deadline = time.monotonic() + 5
                 while not list(parent.glob(pattern)) and process.poll() is None and time.monotonic() < deadline:
                     time.sleep(0.001)
@@ -310,7 +315,7 @@ class ArchiveTests(unittest.TestCase):
         archive.write_bytes(data[:len(data) // 2])
         self.assertNotEqual(self.invoke('restore', 'truncated', str(archive)).returncode, 0)
         self.assertFalse((self.root.parent / 'truncated').exists())
-        self.assertEqual(list(self.root.parent.glob('.pdn-restore-*')), [])
+        self.assertEqual(list(self.root.parent.glob('.pdn-install-*')), [])
 
     def test_restore_creates_new_base(self):
         archive = self.base / 'backup.tar.gz'

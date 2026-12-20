@@ -127,6 +127,13 @@ class PdnConfigTests(unittest.TestCase):
         self.assertFalse(config.exists())
         self.good(self.invoke("config", "ubuntu", "--clear"))
 
+    def test_config_show_invalid_utf8(self):
+        value = os.fsdecode(b"TEXT=\xffok\xe2\x82")
+        self.good(self.invoke("config", "ubuntu", "-e", value))
+        shown = self.invoke("config", "ubuntu", "--show")
+        self.good(shown)
+        self.assertEqual(json.loads(shown.stdout)["env"], ["TEXT=\ufffdok\ufffd\ufffd"])
+
     def test_config_exact_unicode_control_values_and_limits(self):
         value = 'TEXT=你好\n\t"\\=last'
         self.good(self.invoke("config", "ubuntu", "-e", value, "-e", "OTHER=one", "-e", "OTHER=two"))

@@ -17,10 +17,16 @@ WORK_DIR=$(mktemp -d "$OUT_DIR/work.XXXXXX")
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 set -- "$NDK_PATH"/toolchains/llvm/prebuilt/*/sysroot
-[ "$#" -eq 1 ] && [ -d "$1" ] || exit 1
+[ "$#" -eq 1 ] && [ -d "$1" ] || {
+    echo "Expected exactly one NDK sysroot at $NDK_PATH/toolchains/llvm/prebuilt/*/sysroot" >&2
+    exit 1
+}
 SYSROOT=$1
 set -- "${SYSROOT%/sysroot}"/lib/clang/*
-[ "$#" -eq 1 ] && [ -d "$1" ] || exit 1
+[ "$#" -eq 1 ] && [ -d "$1" ] || {
+    echo "Expected exactly one Clang resource directory under ${SYSROOT%/sysroot}/lib/clang" >&2
+    exit 1
+}
 RESOURCE_DIR=$1
 
 CC_FLAGS="--target=aarch64-linux-android$API_LEVEL --sysroot=$SYSROOT -resource-dir=$RESOURCE_DIR"
@@ -53,10 +59,12 @@ cp "$WORK_DIR/src/proot" "$OUT_DIR/proot-distro-nolib.debug"
 chmod 755 "$OUT_DIR/proot-distro-nolib" "$OUT_DIR/proot-loader"
 
 "$READELF" -d "$OUT_DIR/proot-distro-nolib" > "$OUT_DIR/dynamic.txt"
-if grep -E 'RPATH|RUNPATH' "$OUT_DIR/dynamic.txt"; then
+if grep -E 'RPATH|RUNPATH' "$OUT_DIR/dynamic.txt" >&2; then
+    echo 'Unexpected RPATH or RUNPATH in proot-distro-nolib' >&2
     exit 1
 fi
-if grep NEEDED "$OUT_DIR/dynamic.txt" | grep -Ev '\[(libc|libdl)\.so\]'; then
+if grep NEEDED "$OUT_DIR/dynamic.txt" | grep -Ev '\[(libc|libdl)\.so\]' >&2; then
+    echo 'Unexpected NEEDED entry in proot-distro-nolib (allowed: libc.so, libdl.so)' >&2
     exit 1
 fi
 if LC_ALL=C grep -aiE 'termux|/data/data/|/data/user/|/home/' \

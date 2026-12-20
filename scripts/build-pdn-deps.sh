@@ -6,21 +6,24 @@ PREFIX=$DEPS/install
 mkdir -p "$DEPS/downloads" "$PREFIX"
 fetch() {
     file=$DEPS/downloads/$1
-    if [ ! -f "$file" ]; then
-        curl -fL --retry 2 --connect-timeout 20 --max-time 300 "$2" -o "$file.part"
-        mv "$file.part" "$file"
+    if [ -f "$file" ] && printf '%s  %s\n' "$3" "$file" | sha256sum -c -; then
+        return 0
     fi
-    printf '%s  %s\n' "$3" "$file" | sha256sum -c -
+    curl -fL --retry 2 --connect-timeout 20 --max-time 300 "$2" -o "$file.part"
+    printf '%s  %s\n' "$3" "$file.part" | sha256sum -c - || return 1
+    mv "$file.part" "$file"
 }
 fetch mbedtls.tar.bz2 https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.7/mbedtls-3.6.7.tar.bz2 a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6
 fetch curl.tar.xz https://curl.se/download/curl-8.22.0.tar.xz f7ef3ae8a22e521f289803fe93543eb64c329b58aa73a9e224dfd915a2a5f4f7
 fetch libarchive.tar.xz https://www.libarchive.org/downloads/libarchive-3.8.9.tar.xz 888c934f9d95648ecb9163dc8e23ab80a476ecb81a8f1154704a227b5b676dde
-fetch zlib.tar.gz https://zlib.net/zlib-1.3.2.tar.gz bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16
+fetch zlib.tar.gz https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16
 prepare() {
     name=$1
+    rm -rf "$DEPS/$name-src"
     mkdir -p "$DEPS/$name-src"
     tar -xf "$DEPS/downloads/$2" --strip-components=1 -C "$DEPS/$name-src"
 }
+# Mbed TLS needs arm_neon.h matching the running Clang, which can differ from the NDK's.
 COMPILER_RESOURCE=$("$CC" -print-resource-dir)
 export CFLAGS="$CC_FLAGS -resource-dir=$COMPILER_RESOURCE -O2 -fPIC -ffile-prefix-map=$DEPS=deps"
 export AR=${AR:-llvm-ar}

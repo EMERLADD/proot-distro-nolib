@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "pdn_events.h"
+#include "pdn_json.h"
 
 static int event_fd = -1, finished, loaded, guest_status = -1, guest_signal, cancelled;
 static int login_shell, startup_error, loader_active;
@@ -28,16 +29,6 @@ static void append(struct record *record, const char *format, ...)
     if (n > 0 && (size_t)n < sizeof(record->data) - record->length) record->length += (size_t)n;
 }
 
-static int utf8_width(const unsigned char *p)
-{
-    int width = *p >= 0xc2 && *p <= 0xdf ? 2 : *p >= 0xe0 && *p <= 0xef ? 3 :
-                *p >= 0xf0 && *p <= 0xf4 ? 4 : 0;
-    for (int i = 1; i < width; i++) if (!p[i] || (p[i] & 0xc0) != 0x80) return 0;
-    if ((width == 3 && ((*p == 0xe0 && p[1] < 0xa0) || (*p == 0xed && p[1] >= 0xa0))) ||
-        (width == 4 && ((*p == 0xf0 && p[1] < 0x90) || (*p == 0xf4 && p[1] >= 0x90)))) return 0;
-    return width;
-}
-
 static void text(struct record *record, const char *value)
 {
     append(record, "\"");
@@ -46,7 +37,7 @@ static void text(struct record *record, const char *value)
         else if (*p < 32) append(record, "\\u%04x", *p);
         else if (*p < 128) append(record, "%c", *p);
         else {
-            int width = utf8_width(p);
+            int width = pdn_utf8_width(p);
             if (!width) append(record, "\\ufffd");
             else { append(record, "%.*s", width, p); p += width - 1; }
         }
