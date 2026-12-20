@@ -4,6 +4,7 @@ import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.FutureTask;
@@ -14,8 +15,9 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class PdnTask {
-    private static final Executor WORKERS = new ThreadPoolExecutor(4, 4, 0, TimeUnit.MILLISECONDS,
+    private static final ThreadPoolExecutor WORKERS = new ThreadPoolExecutor(4, 4, 0, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(128), runnable -> daemon(runnable, "pdn-operation"), new ThreadPoolExecutor.AbortPolicy());
+    private static final Executor COMPLETIONS = Executors.newFixedThreadPool(2, runnable -> daemon(runnable, "pdn-completion"));
     private static final ScheduledThreadPoolExecutor TIMER = new ScheduledThreadPoolExecutor(1, runnable -> daemon(runnable, "pdn-timeout"));
     static { TIMER.setRemoveOnCancelPolicy(true); }
     private final PdnOperations operations;
@@ -24,6 +26,7 @@ public final class PdnTask {
     private final Executor callbacks;
     private final PdnTaskInput input;
     private final CountDownLatch completed = new CountDownLatch(1);
+    private final Runnable command = this::execute;
     private Thread worker;
     private boolean finishing;
     private PdnHostException stopped;
@@ -43,8 +46,10 @@ public final class PdnTask {
         this.input = interactive ? new PdnTaskInput() : null;
         if (timeoutMillis < 0) throw new IllegalArgumentException("Timeout cannot be negative");
         if (timeoutMillis > 0) timeout = TIMER.schedule(() -> stop(true), timeoutMillis, TimeUnit.MILLISECONDS);
-        try { workers.execute(this::execute); }
-        catch (RuntimeException rejected) { finishRejected(rejected); }
+        try { workers.execute(command); }
+        catch (RuntimeException rejected) { finishBeforeStart(rejected); return; }
+        // A short timeout can fire before execute() enqueues the command.
+        if (isCancelled()) finishIfQueued();
     }
 
     static Executor workers() { return WORKERS; }
@@ -93,8 +98,14 @@ public final class PdnTask {
                     timedOut ? "Increase the timeout or retry the operation" : "Start a new operation to retry", null);
             if (input != null) input.end();
             if (worker != null) worker.interrupt();
+            else finishIfQueued();
         }
         return true;
+    }
+
+    private void finishIfQueued() {
+        // Only successful removal transfers completion from the operation worker.
+        if (WORKERS.remove(command)) COMPLETIONS.execute(() -> finishBeforeStart(stopped));
     }
 
     private void execute() {
@@ -166,13 +177,13 @@ public final class PdnTask {
         }
     }
 
-    private void finishRejected(Exception error) {
+    private void finishBeforeStart(Exception error) {
         synchronized (this) {
             finishing = true;
             if (input != null) input.end();
             if (timeout != null) timeout.cancel(false);
             if (stopped != null) {
-                stopped.addSuppressed(error);
+                if (stopped != error) stopped.addSuppressed(error);
                 error = stopped;
             }
             failure = error;

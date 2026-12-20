@@ -11,7 +11,8 @@
 #include <sys/stat.h>
 #include <android/log.h>
 #include <signal.h>
-#include <stdio.h>
+#include <dirent.h>
+#include <sys/syscall.h>
 
 #define TAG "PTY"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -21,15 +22,6 @@
 extern void __llvm_profile_set_filename(const char *name);
 extern int __llvm_profile_write_file(void);
 static char *coverage_path;
-static void flush_child_coverage(void) {
-    if (!coverage_path) return;
-    char path[4096];
-    snprintf(path, sizeof(path), "%s.%ld", coverage_path, (long)getpid());
-    __llvm_profile_set_filename(path);
-    __llvm_profile_write_file();
-}
-#else
-#define flush_child_coverage() ((void)0)
 #endif
 
 static int open_ptm(void) {
@@ -163,10 +155,57 @@ static int reserve_fd(int fd) {
 
 static void child_failure(int fd) {
     int error = errno;
-    flush_child_coverage();
     ssize_t result;
     do { result = write(fd, &error, sizeof(error)); } while (result < 0 && errno == EINTR);
     _exit(127);
+}
+
+// Mark inherited descriptors instead of closing runtime-owned FDs through
+// bionic's close(). The error pipe must stay writable until execve succeeds.
+static int mark_cloexec(int fd) {
+    int result;
+    do { result = fcntl(fd, F_SETFD, FD_CLOEXEC); } while (result < 0 && errno == EINTR);
+    return result;
+}
+
+static int child_fds(long limit) {
+    // Avoid allocating a DIR after fork. Android dirent64 matches getdents64.
+    int dir = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir >= 0) {
+        _Alignas(struct dirent64) char buffer[4096];
+        for (;;) {
+            long n = syscall(SYS_getdents64, dir, buffer, sizeof(buffer));
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) {
+                close(dir);
+                if (n == 0) return 0;
+                break;
+            }
+            for (long pos = 0; pos < n; ) {
+                struct dirent64 *entry = (struct dirent64 *)(buffer + pos);
+                pos += entry->d_reclen;
+                int fd = 0;
+                for (const char *c = entry->d_name; *c >= '0' && *c <= '9'; ++c)
+                    fd = fd * 10 + (*c - '0');
+                if (fd > 2 && fd != dir && mark_cloexec(fd) < 0) return -1;
+            }
+        }
+    }
+    if (limit < 0) { errno = EIO; return -1; }
+    for (long fd = 3; fd < limit; ++fd)
+        if (mark_cloexec((int)fd) < 0 && errno != EBADF) return -1;
+    return 0;
+}
+
+static int child_signals(void) {
+    // Restore defaults before unblocking signals inherited from the JVM.
+    struct sigaction action = {.sa_handler = SIG_DFL};
+    sigemptyset(&action.sa_mask);
+    for (int sig = 1; sig < NSIG; ++sig) {
+        if (sig == SIGKILL || sig == SIGSTOP) continue;
+        if (sigaction(sig, &action, NULL) < 0 && errno != EINVAL) return -1;
+    }
+    return sigprocmask(SIG_SETMASK, &action.sa_mask, NULL);
 }
 
 static void spawn(JNIEnv *env, jstring jCmd, jobjectArray jArgs, jobjectArray jEnvVars,
@@ -194,6 +233,7 @@ static void spawn(JNIEnv *env, jstring jCmd, jobjectArray jArgs, jobjectArray jE
     if (errors[0] < 0) goto failed;
     errors[1] = reserve_fd(errors[1]);
     if (errors[1] < 0) goto failed;
+    long fd_limit = sysconf(_SC_OPEN_MAX);
     pid = fork();
     if (pid < 0) goto failed;
     if (pid == 0) {
@@ -205,7 +245,7 @@ static void spawn(JNIEnv *env, jstring jCmd, jobjectArray jArgs, jobjectArray jE
         if (dup2(pts_fd, 0) < 0 || dup2(pts_fd, 1) < 0 || dup2(pts_fd, 2) < 0) child_failure(errors[1]);
         if (pts_fd > 2) close(pts_fd);
         if (cwd && chdir(cwd) < 0) child_failure(errors[1]);
-        flush_child_coverage();
+        if (child_fds(fd_limit) < 0 || child_signals() < 0) child_failure(errors[1]);
         execve(cmd, args, envp);
         child_failure(errors[1]);
     }
@@ -274,18 +314,22 @@ JNIEXPORT jintArray JNICALL Java_id_or_oo_pr_engine_PtyNative_nativePoll(JNIEnv 
 
 JNIEXPORT jint JNICALL Java_id_or_oo_pr_engine_PtyNative_nativeSignal(JNIEnv *env, jclass cls, jint pid, jint sig) {
     (void)env; (void)cls;
-    if (pid <= 0 || (sig != SIGTERM && sig != SIGKILL)) return -EINVAL;
+    if (pid <= 1 || pid == getpgrp() || (sig != SIGTERM && sig != SIGKILL)) return -EINVAL;
+    if (kill(-pid, sig) == 0) return 0;
+    if (errno != ESRCH) return -errno;
     return kill(pid, sig) < 0 ? -errno : 0;
 }
 
 JNIEXPORT jint JNICALL
 Java_id_or_oo_pr_engine_PtyNative_nativeGetPid(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
     return (jint) last_child_pid;
 }
 
 JNIEXPORT jint JNICALL
 Java_id_or_oo_pr_engine_PtyNative_nativeRead(
     JNIEnv *env, jclass cls, jint fd, jbyteArray jBuf, jint offset, jint length) {
+    (void)cls;
 
     if (!jBuf || offset < 0 || length < 0 || offset > (*env)->GetArrayLength(env, jBuf) - length) return -EINVAL;
     jbyte *buf = (*env)->GetByteArrayElements(env, jBuf, NULL);
@@ -305,6 +349,7 @@ Java_id_or_oo_pr_engine_PtyNative_nativeRead(
 JNIEXPORT jint JNICALL
 Java_id_or_oo_pr_engine_PtyNative_nativeWrite(
     JNIEnv *env, jclass cls, jint fd, jbyteArray jBuf, jint offset, jint length) {
+    (void)cls;
 
     if (!jBuf || offset < 0 || length < 0 || offset > (*env)->GetArrayLength(env, jBuf) - length) return -EINVAL;
     jbyte *buf = (*env)->GetByteArrayElements(env, jBuf, NULL);
@@ -323,6 +368,7 @@ Java_id_or_oo_pr_engine_PtyNative_nativeWrite(
 JNIEXPORT jint JNICALL
 Java_id_or_oo_pr_engine_PtyNative_nativeResize(
     JNIEnv *env, jclass cls, jint fd, jint rows, jint cols) {
+    (void)env; (void)cls;
 
     if (rows < 1 || cols < 1 || rows > 65535 || cols > 65535) return -EINVAL;
     struct winsize ws;
@@ -334,6 +380,7 @@ Java_id_or_oo_pr_engine_PtyNative_nativeResize(
 
 JNIEXPORT jint JNICALL
 Java_id_or_oo_pr_engine_PtyNative_nativeWaitPid(JNIEnv *env, jclass cls, jint pid) {
+    (void)env; (void)cls;
     if (pid <= 0) return -1;
     int status;
     pid_t result;
@@ -346,6 +393,7 @@ Java_id_or_oo_pr_engine_PtyNative_nativeWaitPid(JNIEnv *env, jclass cls, jint pi
 
 JNIEXPORT void JNICALL
 Java_id_or_oo_pr_engine_PtyNative_nativeClose(JNIEnv *env, jclass cls, jint fd) {
+    (void)env; (void)cls;
     close(fd);
 }
 

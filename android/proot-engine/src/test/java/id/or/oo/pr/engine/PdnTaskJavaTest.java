@@ -98,6 +98,42 @@ public class PdnTaskJavaTest {
             assertEquals(1, terminal.get()); assertEquals(0, directory.list().length);
         }
     }
+    @Test public void queuedCancelAndTimeoutFinishWhileAllWorkersAreBusy() throws Exception {
+        ThreadPoolExecutor pool = (ThreadPoolExecutor) PdnTask.workers();
+        CountDownLatch busy = new CountDownLatch(pool.getCorePoolSize());
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            for (int i = 0; i < pool.getCorePoolSize(); i++) pool.execute(() -> {
+                busy.countDown();
+                try { release.await(); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            });
+            assertTrue(busy.await(2, TimeUnit.SECONDS));
+            for (boolean timeout : new boolean[]{false, true}) {
+                AtomicInteger calls = new AtomicInteger();
+                AtomicReference<Thread> thread = new AtomicReference<>();
+                AtomicReference<Exception> delivered = new AtomicReference<>();
+                PdnTask task = operations.startInteractive(shell(events()), new PdnListener() {
+                    public void onFailure(Exception error) {
+                        calls.incrementAndGet();
+                        thread.set(Thread.currentThread());
+                        delivered.set(error);
+                    }
+                }, timeout ? 20 : 0, timeout ? Runnable::run : null);
+                if (!timeout) assertTrue(task.cancel());
+                PdnHostException failure = (PdnHostException) failed(task);
+                assertEquals(timeout ? "host_operation_timeout" : "host_operation_cancelled", failure.getCode());
+                assertSame(failure, delivered.get());
+                assertEquals(1, calls.get());
+                assertNotSame(Thread.currentThread(), thread.get());
+                assertNotEquals("pdn-timeout", thread.get().getName());
+                assertTrue(task.isDone());
+                assertFalse(task.cancel());
+                assertFalse(task.isStdinOpen());
+                assertTrue(pool.getQueue().isEmpty());
+            }
+        } finally { release.countDown(); }
+    }
     @Test public void queuedCancellationNeverStartsProcess() throws Exception {
         AtomicReference<Runnable> queued = new AtomicReference<>();
         AtomicInteger starts = new AtomicInteger();

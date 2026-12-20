@@ -218,11 +218,17 @@ int pdn_exec_policy_check_argv(Tracee *tracee, const char *program)
     const char *applet = policy_basename(name);
     if (*applet == '-') applet++;
     if (policy_provider(applet)) {
-        status = fetch_array_of_xpointers(tracee, &arguments, SYSARG_2, 2);
-        if (status < 0) return status;
-        status = read_xpointee_as_string(arguments, 1, &name);
-        if (status < 0 || !name) return status;
-        applet = policy_basename(name);
+        const char *provider = applet;
+        /* BusyBox can dispatch itself recursively. Bound tracee reads and
+         * reject excessive nesting instead of accepting an unchecked applet. */
+        for (size_t i = 1; !strcmp(applet, provider); i++) {
+            if (i > 16) return -E2BIG;
+            status = fetch_array_of_xpointers(tracee, &arguments, SYSARG_2, i + 1);
+            if (status < 0) return status;
+            status = read_xpointee_as_string(arguments, i, &name);
+            if (status < 0 || !name) return status;
+            applet = policy_basename(name);
+        }
     }
     return policy_check(tracee, program, applet);
 }

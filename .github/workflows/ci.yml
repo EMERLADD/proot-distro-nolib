@@ -42,12 +42,12 @@ jobs:
           java-version: '17'
       - name: Test and build Android AAR
         working-directory: android
-        run: sh gradlew -PpdnEngineOnly=true :proot-engine:testDebugUnitTest :proot-engine:pdnCoverage :proot-engine:bundleDebugAar
+        run: sh gradlew -PpdnEngineOnly=true :proot-engine:testDebugUnitTest :proot-engine:pdnCoverage :proot-engine:bundleReleaseAar
       - name: Package and verify AAR
         run: |
           python3 -m unittest discover -s tests -p test_release_packaging.py -v
           python3 -m unittest discover -s tests -p test_release_publish.py -v
-          python3 scripts/package-aar.py android/proot-engine/build/outputs/aar/proot-engine-debug.aar
+          python3 scripts/package-aar.py android/proot-engine/build/outputs/aar/proot-engine-release.aar
       - name: Verify package checksums
         working-directory: build/packages
         run: sha256sum -c SHA256SUMS
@@ -77,6 +77,9 @@ jobs:
 
   release:
     needs: android-arm64
+    concurrency:
+      group: pdn-release
+      cancel-in-progress: false
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     permissions:

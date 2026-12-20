@@ -432,7 +432,7 @@ int pdn_login(int argc, char *const argv[])
         result = temp_error(temp, temp_source, errno); goto done;
     }
     struct stat temp_stat;
-    if (stat(temp, &temp_stat) < 0) { result = temp_error(temp, temp_source, errno); goto done; }
+    if (lstat(temp, &temp_stat) < 0) { result = temp_error(temp, temp_source, errno); goto done; }
     if (!S_ISDIR(temp_stat.st_mode)) { result = temp_error(temp, temp_source, ENOTDIR); goto done; }
     if (access(temp, W_OK | X_OK) < 0) { result = temp_error(temp, temp_source, errno); goto done; }
     setenv("PROOT_TMP_DIR", temp, 1);

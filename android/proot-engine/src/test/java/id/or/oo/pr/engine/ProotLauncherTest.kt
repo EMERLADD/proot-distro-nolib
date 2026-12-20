@@ -4,6 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 
 class ProotLauncherTest {
 
@@ -13,6 +14,14 @@ class ProotLauncherTest {
         override val homeDir = File("/fake/home")
         override val packageName = "id.or.oo.test"
         override val cacheDir = File("/fake/cache")
+    }
+
+    @Test
+    fun readDoesNotLockSessionForEntireCall() {
+        val read = ProotLauncher.Session::class.java.getDeclaredMethod(
+            "read", ByteArray::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType
+        )
+        assertFalse("Idle sleep must be outside the session monitor", Modifier.isSynchronized(read.modifiers))
     }
 
     @Test

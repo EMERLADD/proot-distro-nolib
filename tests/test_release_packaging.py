@@ -52,12 +52,15 @@ class ReleasePackagingTest(unittest.TestCase):
                              ('libproot.so', 'libpr-cli.so', 'libbusybox.so', 'libbash.so')})
         self.entries['jni/x86_64/libextra.so'] = b'\x7fELFother'
         self.entries['META-INF/metadata.txt'] = b'metadata'
+        rules = Path(__file__).resolve().parents[1] / 'android/proot-engine/consumer-rules.pro'
+        self.entries['proguard.txt'] = rules.read_bytes()
         self.write_aar()
         packager.package(self.aar, self.root)
         with zipfile.ZipFile(self.output / 'pdn-engine-lite-0.6.2.aar') as lite:
             natives = {name for name in lite.namelist() if name.startswith('jni/')}
             self.assertEqual(natives, packager.PDN_LIBRARIES)
-            for name in natives | {'classes.jar', 'AndroidManifest.xml', 'META-INF/metadata.txt'}:
+            for name in natives | {'classes.jar', 'AndroidManifest.xml',
+                                   'META-INF/metadata.txt', 'proguard.txt'}:
                 self.assertEqual(lite.read(name), self.entries[name])
         full = self.output / 'pdn-engine-0.6.2.aar'
         self.assertNotEqual(full.read_bytes(), self.aar.read_bytes())

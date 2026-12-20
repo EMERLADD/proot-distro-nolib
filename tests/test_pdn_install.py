@@ -70,6 +70,14 @@ class InstallTests(unittest.TestCase):
 #include <string.h>
 #include <mbedtls/md.h>
 #include <archive.h>
+#include <signal.h>
+static int interrupt_read(int status, const char *phase) {{
+    const char *target = getenv("TEST_INTERRUPT_READ");
+    if (status == ARCHIVE_OK && target && !strcmp(target, phase)) raise(SIGINT);
+    return status;
+}}
+#define archive_read_next_header(...) interrupt_read(archive_read_next_header(__VA_ARGS__), "header")
+#define archive_read_data_block(...) interrupt_read(archive_read_data_block(__VA_ARGS__), "data")
 #include <sys/file.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -99,6 +107,15 @@ static int test_openat(int parent, const char *name, int flags, ...) {{
     if (getenv("TEST_CONFIG_FAIL") && !strcmp(name, "repositories")) {{ errno = EIO; return -1; }}
     return openat(parent, name, flags, mode);
 }}
+#include <dirent.h>
+static DIR *test_opendir(const char *path) {{
+    if (getenv("TEST_CA_STORES")) {{
+        if (!strcmp(path, "/apex/com.android.conscrypt/cacerts")) return opendir("apex");
+        if (!strcmp(path, "/system/etc/security/cacerts")) return opendir("system");
+    }}
+    return opendir(path);
+}}
+#define opendir test_opendir
 #define curl_easy_perform test_curl_perform
 #define fwrite test_fwrite
 #define fclose test_fclose
@@ -173,6 +190,7 @@ int main(int argc, char **argv) {{
         payload = cls.archive.read_bytes()
         cls.requests = []
         cls.range_requests = []
+        cls.user_agents = []
         cls.resume_initials = {}
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -202,6 +220,7 @@ int main(int argc, char **argv) {{
             def do_GET(self):
                 cls.requests.append(self.path)
                 cls.range_requests.append((self.path, self.headers.get("Range")))
+                cls.user_agents.append(self.headers.get("User-Agent"))
                 if self.path == "/compressed-error":
                     self.send_response(503)
                     self.send_header("Content-Encoding", "gzip")
@@ -293,6 +312,7 @@ int main(int argc, char **argv) {{
         self.roots = self.base / "new roots" / "linux"
         self.requests.clear()
         self.range_requests.clear()
+        self.user_agents.clear()
         self.resume_initials.clear()
         type(self).proxy_connects = 0
         self.env = {"PATH": "/system/bin", "PDN_ROOTFS_DIR": str(self.roots),
@@ -502,6 +522,19 @@ int main(int argc, char **argv) {{
                 self.assertLessEqual(event["percent"], 100)
             if event.get("total", -1) >= 0:
                 self.assertLessEqual(event["current"], event["total"])
+
+    def test_cancel_during_extraction(self):
+        for phase in ("header", "data"):
+            with self.subTest(phase=phase):
+                self.env["TEST_INTERRUPT_READ"] = phase
+                path = self.event_channel()
+                result = self.run_harness(self.archive)
+                self.assertEqual(result.returncode, 130, result.stderr)
+                events = self.event_records(path, result, "cancelled")
+                self.assertEqual(events[-1]["signal"], signal.SIGINT)
+                self.assert_clean()
+                self.assertEqual(result.stderr, "")
+                self.assertFalse(any(event["type"] == "error" for event in events), events)
 
     def test_interrupted_install_events_after_cleanup(self):
         path = self.event_channel()
@@ -896,11 +929,39 @@ int main(int argc, char **argv) {{
         ca = self.base / "etc/ssl/certs/ca-certificates.crt"
         ca.unlink()
         ca.symlink_to(outside)
-        self.assertNotEqual(self.run_harness("configure").returncode, 0)
+        result = self.run_harness("configure")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ca-certificates.crt must be a non-empty regular file", result.stderr)
+        self.assertTrue(ca.is_symlink())
         self.assertEqual(outside.read_text(), "do not overwrite")
         ca.unlink()
         self.env["PDN_CA_BUNDLE"] = str(self.base / "absent.pem")
         self.assertNotEqual(self.run_harness("configure").returncode, 0)
+
+    def test_system_certificate_store_selection(self):
+        self.env.update(TEST_DISTRO="ubuntu", TEST_CA_STORES="1")
+        self.env.pop("PDN_CA_BUNDLE")
+        (self.base / "etc").mkdir()
+        ca = self.base / "etc/ssl/certs/ca-certificates.crt"
+        apex, system = self.base / "apex", self.base / "system"
+        system.mkdir()
+        (system / "legacy").write_text("legacy")
+
+        def check_bundle(expected):
+            result = self.run_harness("configure")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(ca.read_text(), expected + "\n")
+            ca.unlink()
+
+        check_bundle("legacy")
+        apex.mkdir()
+        (apex / "subdir").mkdir()
+        (apex / "link").symlink_to(system / "legacy")
+        os.mkfifo(apex / "pipe")
+        (apex / ".hidden").write_text("hidden")
+        check_bundle("legacy")
+        (apex / "current").write_text("current")
+        check_bundle("current")
 
     def test_system_certificates_and_bundle_limit(self):
         self.env["TEST_DISTRO"] = "ubuntu"

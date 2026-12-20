@@ -148,6 +148,23 @@ class PdnExecPolicyTests(unittest.TestCase):
             self.good(self.invoke('exec', 'ubuntu', '--deny-command', 'rm', '--',
                                  '/bin/busybox', 'echo', 'rm'), 'rm\n')
 
+    def test_nested_busybox_dispatch(self):
+        for depth in (1, 2):
+            prefix = ('/bin/busybox',) + ('busybox',) * depth
+            args = ('exec', 'ubuntu', '--deny-command', 'id', '--', *prefix)
+            self.good(self.invoke(*args, 'echo', 'id'), 'id\n')
+            result, events = self.invoke_events(*args, 'id')
+            self.assertEqual(result.returncode, 126, result.stderr)
+            self.assertEqual([e['command'] for e in events if e['type'] == 'execution_denied'], ['id'])
+
+        args = ('exec', 'ubuntu', '--command-cwd', 'mkdir', '/tmp')
+        command = ('--', '/bin/busybox', 'busybox', 'mkdir', 'created')
+        result = self.invoke(*args, *command)
+        self.assertEqual(result.returncode, 126, result.stderr)
+        self.assertFalse((self.root / 'created').exists())
+        self.good(self.invoke(*args, '-w', '/tmp', *command))
+        self.assertTrue((self.root / 'tmp/created').is_dir())
+
     def test_command_directory_rules_follow_child_cwd(self):
         (self.root / 'allowed').mkdir()
         (self.root / 'other').mkdir()
@@ -201,3 +218,7 @@ class PdnExecPolicyTests(unittest.TestCase):
         self.good(result, 'shell-alive\n')
         self.assertIn('policy_exec_denied', result.stderr)
         self.assertEqual(marker.read_text(), 'keep')
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -350,6 +350,15 @@ class PdnTests(unittest.TestCase):
         self.env["TMPDIR"] = str(self.base / "missing fallback")
         self.assertIn("selected by TMPDIR", self.invoke("login", "ubuntu").stderr)
 
+    def test_default_temp_rejects_symlink_to_writable_host_directory(self):
+        target = self.base / "host temp"
+        target.mkdir()
+        temp = self.root / ".pdn-tmp"
+        temp.symlink_to(target)
+        result = self.error_code("directory_not_directory", "login", "ubuntu", "--", "/bin/busybox", "true")
+        for text in (str(temp), "rootfs/.pdn-tmp", "Not a directory"):
+            self.assertIn(text, result.stderr)
+
     def test_default_temp_creation_and_broken_link_errors(self):
         temp = self.root / ".pdn-tmp"
         self.root.chmod(0o500)
@@ -363,7 +372,7 @@ class PdnTests(unittest.TestCase):
         temp.symlink_to("missing temp target")
         result = self.invoke("login", "ubuntu")
         self.assertEqual(result.returncode, 2)
-        for text in (str(temp), "rootfs/.pdn-tmp", "No such file or directory", "mkdir -p"):
+        for text in (str(temp), "rootfs/.pdn-tmp", "Not a directory"):
             self.assertIn(text, result.stderr)
         temp.unlink()
         self.good(self.invoke("exec", "ubuntu", "--", "/bin/busybox", "echo", "recovered"), "recovered\n")

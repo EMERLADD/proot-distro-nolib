@@ -109,10 +109,11 @@ class ProotLauncher(private val host: ProotHost) {
         var closed = false
             private set
 
-        @Synchronized
         fun read(buf: ByteArray, offset: Int = 0, length: Int = buf.size): Int {
-            if (closed) return -1
-            val count = PtyNative.read(masterFd, buf, offset, length)
+            val count = synchronized(this) {
+                if (closed) return -1
+                PtyNative.read(masterFd, buf, offset, length)
+            }
             if (count == 0) Thread.sleep(10)
             return count
         }

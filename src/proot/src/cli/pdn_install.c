@@ -16,6 +16,10 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#define PDN_VERSION_ONLY
+#include "proot.h"
+#undef PDN_VERSION_ONLY
+
 #include "pdn_distros.h"
 #include "pdn_events.h"
 #include "pdn_json.h"
@@ -304,7 +308,7 @@ static int download(const struct distro *distro, const char *url, const char *pa
         curl = curl_easy_init();
         if (!curl) { fclose(file); return problem("download_failed", "cannot initialize HTTPS"); }
         curl_easy_setopt(curl, CURLOPT_URL, url);
-        curl_easy_setopt(curl, CURLOPT_USERAGENT, "proot-distro-nolib/0.6.18");
+        curl_easy_setopt(curl, CURLOPT_USERAGENT, "proot-distro-nolib/" PDN_VERSION);
         curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
         curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "https");
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
@@ -867,7 +871,7 @@ static int extract(const struct distro *distro, const char *path)
     }
     while ((status = archive_read_next_header(input, &entry)) == ARCHIVE_OK) {
         mode_t type = archive_entry_filetype(entry);
-        if (cancelled) { error("installation interrupted"); goto done; }
+        if (cancelled) goto done;
         if (++entries > 100000 || archive_entry_size(entry) < 0 ||
             archive_entry_size(entry) > 256 * 1024 * 1024 ||
             (total += archive_entry_size(entry)) > distro->extracted_limit) {
@@ -884,7 +888,8 @@ static int extract(const struct distro *distro, const char *path)
             archive_problem(output, 1); goto done;
         }
         while ((status = archive_read_data_block(input, &block, &size, &offset)) == ARCHIVE_OK) {
-            if (cancelled || archive_write_data_block(output, block, size, offset) != ARCHIVE_OK) {
+            if (cancelled) goto done;
+            if (archive_write_data_block(output, block, size, offset) != ARCHIVE_OK) {
                 archive_problem(output, 1); goto done;
             }
         }
@@ -921,13 +926,27 @@ static int open_directory_at(int parent, const char *name)
     return fd;
 }
 
-static int append_certificate(FILE *output, const char *path, size_t *total)
+static int append_certificate(FILE *output, int parent, const char *name, size_t *total)
 {
     char buffer[8192];
-    FILE *input = fopen(path, "rb");
     size_t count;
     int result = 0;
-    if (!input) return system_error("rootfs_configuration_failed", "cannot read certificate bundle", errno);
+    int flags = O_RDONLY | O_CLOEXEC;
+    if (parent != AT_FDCWD) {
+        struct stat st;
+        if (fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW) < 0)
+            return system_error("rootfs_configuration_failed", "cannot inspect system certificate", errno);
+        if (!S_ISREG(st.st_mode) || !st.st_size) return 0;
+        flags |= O_NOFOLLOW;
+    }
+    int fd = openat(parent, name, flags);
+    if (fd < 0) return system_error("rootfs_configuration_failed", "cannot read certificate bundle", errno);
+    FILE *input = fdopen(fd, "rb");
+    if (!input) {
+        int saved = errno;
+        close(fd);
+        return system_error("rootfs_configuration_failed", "cannot read certificate bundle", saved);
+    }
     for (;;) {
         errno = 0;
         count = fread(buffer, 1, sizeof(buffer), input);
@@ -956,26 +975,44 @@ static int seed_certificates(int etc)
     certs = open_directory_at(ssl, "certs");
     if (certs < 0) goto done;
     if (fstatat(certs, "ca-certificates.crt", &st, AT_SYMLINK_NOFOLLOW) == 0) {
-        result = S_ISREG(st.st_mode) && st.st_size > 0 ? 0 : -1;
+        if (!S_ISREG(st.st_mode) || !st.st_size)
+            problem("rootfs_configuration_failed", "/etc/ssl/certs/ca-certificates.crt must be a non-empty regular file");
+        else result = 0;
         goto done;
     }
+    if (errno != ENOENT) { system_error("rootfs_configuration_failed", "cannot inspect certificate bundle", errno); goto done; }
     fd = openat(certs, "ca-certificates.crt", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
     if (fd < 0) { system_error("rootfs_configuration_failed", "cannot create certificate bundle", errno); goto done; }
     output = fdopen(fd, "wb");
     if (!output) { int saved = errno; close(fd); system_error("rootfs_configuration_failed", "cannot open certificate bundle", saved); goto done; }
     if (bundle && *bundle) {
-        if (append_certificate(output, bundle, &total) < 0) goto done;
+        if (append_certificate(output, AT_FDCWD, bundle, &total) < 0) goto done;
     } else {
-        directory = opendir("/system/etc/security/cacerts");
-        if (!directory) { system_error("rootfs_configuration_failed", "cannot read system certificates", errno); goto done; }
-        while ((entry = readdir(directory))) {
-            char path[512];
-            if (entry->d_name[0] == '.') continue;
-            snprintf(path, sizeof(path), "/system/etc/security/cacerts/%s", entry->d_name);
-            if (append_certificate(output, path, &total) < 0) goto done;
+        const char *stores[] = { "/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts" };
+        for (size_t i = 0; i < sizeof(stores) / sizeof(stores[0]) && !total; i++) {
+            directory = opendir(stores[i]);
+            if (!directory) {
+                if (i == 0) continue;
+                system_error("rootfs_configuration_failed", "cannot read system certificates", errno);
+                goto done;
+            }
+            int parent = dirfd(directory);
+            for (;;) {
+                errno = 0;
+                entry = readdir(directory);
+                if (!entry) {
+                    if (!errno) break;
+                    system_error("rootfs_configuration_failed", "cannot list system certificates", errno);
+                    goto done;
+                }
+                if (entry->d_name[0] == '.') continue;
+                if (append_certificate(output, parent, entry->d_name, &total) < 0) goto done;
+            }
+            closedir(directory);
+            directory = NULL;
         }
     }
-    result = total ? 0 : -1;
+    result = total ? 0 : problem("rootfs_configuration_failed", "certificate bundle is empty");
  done:
     if (directory) closedir(directory);
     if (output && fclose(output) != 0) { if (!result) system_error("rootfs_configuration_failed", "cannot write certificate bundle", errno); result = -1; }

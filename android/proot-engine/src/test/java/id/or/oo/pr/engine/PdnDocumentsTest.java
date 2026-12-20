@@ -2,6 +2,7 @@ package id.or.oo.pr.engine;
 
 import java.io.*;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.json.JSONObject;
 import org.junit.Rule;
@@ -79,6 +80,21 @@ public class PdnDocumentsTest {
         ByteArrayOutputStream output = new ByteArrayOutputStream(); output.write(9);
         assertFalse(documents.backup("missing", output, new PdnListener() {}).isSuccess());
         assertArrayEquals(new byte[]{9}, output.toByteArray()); clean(runtime);
+    }
+    @Test public void killedBackupCleansPartialArchiveWithoutFollowingLinks() throws Exception {
+        PdnRuntime runtime = runtime();
+        PdnResult failure = result(false);
+        Path outside = temporary.newFolder().toPath();
+        Path keep = Files.write(outside.resolve("keep"), new byte[]{7});
+        PdnDocuments documents = new PdnDocuments(runtime, (builder, listener) -> {
+            Path directory = new File(builder.command().get(3)).toPath().getParent();
+            Files.write(directory.resolve(".pdn-backup-ABC123"), new byte[]{1});
+            Files.createSymbolicLink(directory.resolve("link"), outside);
+            return failure;
+        });
+        assertSame(failure, documents.backup("alpine", new ByteArrayOutputStream(), new PdnListener() {}));
+        clean(runtime);
+        assertArrayEquals(new byte[]{7}, Files.readAllBytes(keep));
     }
     @Test public void importIoFailureIsStructuredAndDoesNotLaunchNative() throws Exception {
         PdnRuntime runtime = runtime();

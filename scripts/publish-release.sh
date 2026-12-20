@@ -19,7 +19,10 @@ package=proot-distro-nolib-$tag-android-arm64.tar.gz
 aar=pdn-engine-$version.aar
 lite=pdn-engine-lite-$version.aar
 for asset in "$package" "$aar" "$lite" pdn proot-loader libpdn.so libproot-loader.so SHA256SUMS; do
-    test -s "build/packages/$asset"
+    if [ ! -s "build/packages/$asset" ]; then
+        echo "Missing or empty release asset: build/packages/$asset" >&2
+        exit 1
+    fi
 done
 (cd build/packages && sha256sum -c SHA256SUMS)
 notes=build/release-notes.md
@@ -28,7 +31,10 @@ awk -v heading="## $tag —" '
     active && /^## / { exit }
     active { print }
 ' CHANGELOG.md > "$notes"
-test -s "$notes"
+if ! grep -q '[^[:space:]]' "$notes"; then
+    echo "Missing or empty release notes for $tag in CHANGELOG.md" >&2
+    exit 1
+fi
 cat >> "$notes" <<EOF
 
 ### 下载文件

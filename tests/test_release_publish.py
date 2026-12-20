@@ -12,7 +12,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 
 class ReleasePublishTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(dir=PROJECT / 'build', prefix='release-publish-')
+        self.directory = tempfile.TemporaryDirectory(prefix='release-publish-')
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         for path in ('scripts', 'src/proot/src/cli', 'build/packages', 'bin'):
@@ -66,8 +66,19 @@ class ReleasePublishTests(unittest.TestCase):
 
     def test_missing_asset_blocks_creation(self):
         (self.root / 'build/packages/pdn').unlink()
-        self.assertNotEqual(self.run_publish().returncode, 0)
+        result = self.run_publish()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('build/packages/pdn', result.stderr)
         self.assertFalse((self.root / 'args.json').exists())
+
+    def test_missing_or_blank_notes_block_creation(self):
+        for notes in ('## v0.6.10 — previous\n', '## v0.6.11 — test\n\n'):
+            with self.subTest(notes=notes):
+                (self.root / 'CHANGELOG.md').write_text(notes)
+                result = self.run_publish()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('v0.6.11 in CHANGELOG.md', result.stderr)
+                self.assertFalse((self.root / 'args.json').exists())
 
     def test_bad_checksum_blocks_creation(self):
         (self.root / 'build/packages/pdn').write_text('changed\n')

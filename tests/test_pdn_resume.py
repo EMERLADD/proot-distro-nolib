@@ -22,6 +22,14 @@ class ResumeTests(unittest.TestCase):
         url_digest = hashlib.sha256((self.url + route).encode()).hexdigest()
         return self.roots / '.pdn-downloads' / f'{digest}-{url_digest}.part'
 
+    def test_download_user_agent_matches_cli_version(self):
+        output = subprocess.check_output([str(install.BINARY), '--version'], text=True)
+        version = next(line.split()[1] for line in output.splitlines()
+                       if line.startswith('proot-distro-nolib '))
+        result = self.run_harness('download', self.url + '/archive', self.base / 'archive.part')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.user_agents, [f'proot-distro-nolib/{version}'])
+
     def test_disconnect_then_resume_actual_https(self):
         partial = self.base / 'archive.part'
         result = self.run_harness('download', self.url + '/resume', partial)

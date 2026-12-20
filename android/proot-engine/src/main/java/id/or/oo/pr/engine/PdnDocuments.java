@@ -7,8 +7,11 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Objects;
 
@@ -163,8 +166,21 @@ public final class PdnDocuments {
         final Path archive;
         Staging(Path directory) { this.directory = directory; this.archive = directory.resolve("archive.tar.gz"); }
         public void close() throws PdnHostException {
-            try { Files.deleteIfExists(archive); Files.delete(directory); }
-            catch (IOException | SecurityException failure) {
+            try {
+                // A killed backup can leave an unpublished .pdn-backup-* file.
+                // The default walk does not follow symbolic links.
+                Files.walkFileTree(directory, new SimpleFileVisitor<Path>() {
+                    @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                        Files.deleteIfExists(file);
+                        return FileVisitResult.CONTINUE;
+                    }
+                    @Override public FileVisitResult postVisitDirectory(Path dir, IOException failure) throws IOException {
+                        if (failure != null) throw failure;
+                        Files.delete(dir);
+                        return FileVisitResult.CONTINUE;
+                    }
+                });
+            } catch (IOException | SecurityException failure) {
                 throw new PdnHostException("host_cleanup_failed", "Cannot remove document staging files",
                         "Check private cache permissions and remove unused pdn-document directories after operations stop", failure);
             }
