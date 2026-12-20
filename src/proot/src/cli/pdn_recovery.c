@@ -16,7 +16,6 @@
 #include "pdn_json.h"
 #include "pdn_recovery.h"
 
-char *pdn_rootfs_base(void);
 static volatile sig_atomic_t interrupted;
 
 struct operation {
@@ -331,7 +330,7 @@ int pdn_recovery(const char *id, int clearing, int json)
     struct sigaction action = {0}, old_int, old_term;
     interrupted = 0; action.sa_handler = cancel; sigemptyset(&action.sa_mask);
     sigaction(SIGINT, &action, &old_int); sigaction(SIGTERM, &action, &old_term);
-    if (!base || !*base) { failure("directory_missing", "set PDN_ROOTFS_DIR or HOME", 0); goto done; }
+    if (!base || !*base) { failure("directory_missing", "set " PDN_ROOTFS_ENV " or HOME", 0); goto done; }
     resolved = realpath(base, NULL);
     if (!resolved && errno == ENOENT) {
         if (*base == '/') resolved = strdup(base);

@@ -20,7 +20,7 @@ class ReleasePublishTests(unittest.TestCase):
         shutil.copy2(PROJECT / 'scripts/publish-release.sh', self.root / 'scripts/publish-release.sh')
         (self.root / 'src/proot/src/cli/proot.h').write_text('#define PDN_VERSION "0.6.11"\n')
         (self.root / 'CHANGELOG.md').write_text('## v0.6.11 — test\n\nVerified release.\n\n## v0.6.10 — previous\n')
-        names = ('proot-distro-nolib-v0.6.11-android-arm64.tar.gz', 'pdn-engine-0.6.11.aar', 'pdn-engine-lite-0.6.11.aar', 'pdn', 'proot-loader', 'libpdn.so', 'libproot-loader.so')
+        names = ('proot-distro-nolib-v0.6.11-android-arm64.tar.gz', 'pdn-engine-0.6.11.aar', 'pdn-engine-lite-0.6.11.aar', 'pdn', 'chdn', 'chroot-distro-nolib', 'proot-loader', 'libpdn.so', 'libproot-loader.so')
         for name in names:
             (self.root / 'build/packages' / name).write_text('fixture\n')
         result = subprocess.run(['sha256sum', *names], cwd=self.root / 'build/packages', capture_output=True, check=True)
@@ -39,6 +39,8 @@ class ReleasePublishTests(unittest.TestCase):
         args = json.loads((self.root / 'args.json').read_text())
         self.assertEqual(args[:3], ['release', 'create', 'v0.6.11'])
         self.assertIn('--draft', args)
+        self.assertIn("build/packages/chdn", args)
+        self.assertIn("build/packages/chroot-distro-nolib", args)
         self.assertIn('--prerelease', args)
         self.assertEqual(args[args.index('--target') + 1], 'test-commit')
         self.assertEqual(args[-1], 'build/packages/SHA256SUMS')
@@ -57,6 +59,8 @@ class ReleasePublishTests(unittest.TestCase):
         args = json.loads((self.root / 'args.json').read_text())
         self.assertEqual(args[:3], ['release', 'create', 'v1.0.0'])
         self.assertIn('--draft', args)
+        self.assertIn("build/packages/chdn", args)
+        self.assertIn("build/packages/chroot-distro-nolib", args)
         self.assertNotIn('--prerelease', args)
 
     def test_existing_release_is_not_overwritten(self):

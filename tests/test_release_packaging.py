@@ -23,7 +23,7 @@ class ReleasePackagingTest(unittest.TestCase):
         self.output = self.root / 'build/packages'
         self.output.mkdir(parents=True)
         for name in ('proot-distro-nolib-v0.6.2-android-arm64.tar.gz',
-                     'pdn', 'proot-loader', 'libpdn.so', 'libproot-loader.so'):
+                     'pdn', 'chdn', 'chroot-distro-nolib', 'proot-loader', 'libpdn.so', 'libproot-loader.so'):
             (self.output / name).write_bytes(b'\x7fELF' + name.encode())
         self.aar = self.root / 'engine.aar'
         self.entries = {
@@ -41,7 +41,7 @@ class ReleasePackagingTest(unittest.TestCase):
         self.write_aar()
         packager.package(self.aar, self.root)
         lines = (self.output / 'SHA256SUMS').read_text().splitlines()
-        self.assertEqual(len(lines), 7)
+        self.assertEqual(len(lines), 9)
         for line in lines:
             digest, name = line.split('  ')
             self.assertEqual(digest, hashlib.sha256((self.output / name).read_bytes()).hexdigest())

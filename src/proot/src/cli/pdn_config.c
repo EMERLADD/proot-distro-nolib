@@ -94,7 +94,7 @@ static int option_add(PdnOptions *options, char kind, const char *value, int fro
     if (strlen(value) > CONFIG_LIMIT / 2) return problem(from_config ? "config_invalid" : "invalid_argument", "startup option too long");
     if ((kind == 'e' && !env_valid(value)) || (kind == 'u' && !user_valid(value)) ||
         (kind == 'w' && value[0] != '/') ||
-        (kind == 'b' && !bind_valid(value)))
+        ((kind == 'b' || kind == 'r') && !bind_valid(value)))
         return problem(from_config ? "config_invalid" : kind == 'u' ? "user_invalid" : "invalid_argument", "invalid startup option value");
     copy = strdup(value);
     if (!copy) return problem("out_of_memory", "out of memory");
@@ -117,7 +117,8 @@ static int option_add(PdnOptions *options, char kind, const char *value, int fro
             options->env[options->env_count++] = copy;
             return 0;
         }
-    } else if (kind == 'b' && options->bind_count < PDN_OPTION_MAX) {
+    } else if ((kind == 'b' || kind == 'r') && options->bind_count < PDN_OPTION_MAX) {
+        options->bind_kind[options->bind_count] = kind;
         options->binds[options->bind_count++] = copy;
         return 0;
     }
@@ -185,7 +186,10 @@ int pdn_options_load(int rootfd, PdnOptions *options)
         char kind = *p, *decoded;
         size_t size, i;
         end = strchr(p, '\n');
-        if (!end || end - p < 2 || p[1] != ':' || !strchr("beuw", kind)) goto done;
+        if (!end || end - p < 2 || p[1] != ':' || !strchr("beuwr", kind)) goto done;
+#ifndef PDN_CHROOT_ONLY
+        if (kind == 'r') goto done; /* Never silently downgrade a read-only bind. */
+#endif
         if ((kind == 'u' && options->user) || (kind == 'w' && options->workdir)) goto done;
         size = (size_t)(end - p - 2);
         if (size % 2) goto done;
@@ -239,7 +243,7 @@ int pdn_options_save(int rootfd, const PdnOptions *options)
     file = fdopen(fd, "w");
     if (!file) { saved = errno; close(fd); unlinkat(rootfd, temporary, 0); return system_error("config_write_failed", "cannot open temporary config", saved); }
     if (fchmod(fd, 0600) < 0 || fputs("PDN1\n", file) == EOF) goto done;
-    for (i = 0; i < options->bind_count; i++) if (write_record(file, 'b', options->binds[i], &total)) goto done;
+    for (i = 0; i < options->bind_count; i++) if (write_record(file, options->bind_kind[i], options->binds[i], &total)) goto done;
     for (i = 0; i < options->env_count; i++) if (write_record(file, 'e', options->env[i], &total)) goto done;
     if (options->user && write_record(file, 'u', options->user, &total)) goto done;
     if (options->workdir && write_record(file, 'w', options->workdir, &total)) goto done;
@@ -264,7 +268,15 @@ void pdn_options_show(const PdnOptions *options)
 {
     int i;
     fputs("{\"bind\":[", stdout);
-    for (i = 0; i < options->bind_count; i++) { if (i) putchar(','); pdn_json_string(stdout, options->binds[i]); }
+    for (int pass = 0; pass < 2; pass++) {
+        int count = 0;
+        for (i = 0; i < options->bind_count; i++) {
+            if ((options->bind_kind[i] == 'r') != pass) continue;
+            if (pass && !count) fputs("],\"bind-ro\":[", stdout);
+            if (count++) putchar(',');
+            pdn_json_string(stdout, options->binds[i]);
+        }
+    }
     fputs("],\"env\":[", stdout);
     for (i = 0; i < options->env_count; i++) { if (i) putchar(','); pdn_json_string(stdout, options->env[i]); }
     fputs("],\"user\":", stdout); pdn_json_string(stdout, options->user);

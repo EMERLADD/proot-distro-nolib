@@ -21,7 +21,6 @@
 #include "pdn_config.h"
 #include "pdn_recovery.h"
 
-char *pdn_rootfs_base(void);
 static volatile sig_atomic_t stopped;
 static const int64_t total_limit = INT64_C(64) * 1024 * 1024 * 1024;
 static const int64_t file_limit = INT64_C(8) * 1024 * 1024 * 1024;
@@ -76,7 +75,7 @@ static void rootfs_problem(int code)
     pdn_events_problem(kind, "Cannot access rootfs directory",
                        !strcmp(kind, "storage_full") ? "Free storage or quota in the selected rootfs location, then retry" :
                        !strcmp(kind, "out_of_memory") ? "Free memory and retry" :
-                       "Set PDN_ROOTFS_DIR to a writable directory");
+                       "Set " PDN_ROOTFS_ENV " to a writable directory");
 }
 
 static int valid_backup_name(const char *name)
@@ -286,6 +285,7 @@ static int unpack(int fd, const char *rootpath)
     archive_read_support_filter_none(in);
     archive_read_support_filter_gzip(in);
     archive_read_support_filter_xz(in);
+    archive_read_support_filter_zstd(in);
     archive_read_support_format_tar(in);
     archive_write_disk_set_options(out, ARCHIVE_EXTRACT_PERM | ARCHIVE_EXTRACT_TIME |
         ARCHIVE_EXTRACT_SECURE_SYMLINKS | ARCHIVE_EXTRACT_SECURE_NODOTDOT |

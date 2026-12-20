@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import http.server
 import io
@@ -42,6 +43,13 @@ def tar(files, compression=""):
     return output.getvalue()
 
 
+# zstd -qc on tar({"value": b"zstd"}), usable without a host zstd encoder.
+ZSTD_LAYER = base64.b64decode(
+    b"KLUv/QRYPQIAxAJ2YWx1ZQAwMDAwNzU1MDAwMDAwNAAAMDA3MDAxACAwAHVzdGFyADB6c3RkAAkA"
+    b"+AXwCgEqiDekBoDkQAQwaIBj5TI7gSIvbTUz"
+)
+
+
 def docker(first, second):
     path = "blobs/sha256/" + digest(second)
     return {"manifest.json": encode([{"Layers": ["a/layer.tar", path]}, {}]),
@@ -84,6 +92,8 @@ def index(*entries):
 
 class Registry:
     def __init__(self, case, layers, *, auth=False, tls=False):
+        self.expected = "Bearer " + TOKEN
+        self.challenge = None
         self.requests = []
         self.cdn_requests = []
         self.queries = []
@@ -147,8 +157,8 @@ class Registry:
         if path.startswith("/token?"):
             self.queries.append(parse_qs(urlsplit(path).query))
             return request.reply(encode({"token": TOKEN}))
-        if self.cdn and authorization != "Bearer " + TOKEN:
-            challenge = (f'Bearer realm="{self.url}/token",service="registry",'
+        if self.cdn and authorization != self.expected:
+            challenge = self.challenge or (f'Bearer realm="{self.url}/token",service="registry",'
                          f'scope="repository:{IMAGE}:pull"')
             return request.reply(status=401, headers={"WWW-Authenticate": challenge})
         if path in self.blobs:
@@ -186,6 +196,7 @@ class OciTests(unittest.TestCase):
     def cli(self, *args, data=None, error=None):
         result = subprocess.run([BINARY, *args], env=self.env, input=data,
                                 capture_output=True, timeout=30)
+        self.stderr = result.stderr
         if error is not None:
             self.assertNotEqual(result.returncode, 0, args)
             self.assertIn(error, result.stderr.decode())
@@ -254,14 +265,17 @@ class OciTests(unittest.TestCase):
         huge.size = 4 << 30
         self.install(tar(layout(tar({"small": b"x"}), huge.tobuf())), "extraction limits")
 
+    def test_zstd_layer(self):
+        self.install(tar(layout(ZSTD_LAYER, media=LAYER + "+zstd")))
+        self.assertEqual((self.root / "value").read_bytes(), b"zstd")
+
     def test_rejections(self):
         layer = tar({"file": b"one"})
         for files in (layout(layer), docker(layer, layer)):
             for name in list(files):
                 if name.startswith("blobs/"):
                     self.install(tar(dict(files, **{name: b"corrupt"})), "SHA256 mismatch")
-        self.install(tar(layout(layer, media="tar+zstd")), "zstd")
-        self.install(tar(layout(b"\x28\xb5\x2f\xfd")), "zstd")
+        self.install(tar(layout(ZSTD_LAYER[:12])), "invalid image tar archive")
         self.install(tar({"../bad": b""}), "unsafe")
         self.install(tar({"link": (tarfile.SYMTYPE, "/")}), "unsupported")
         for bad in ({"../bad": b""}, {".wh...": b""}, {".wh..wh.bad": b""},
@@ -363,6 +377,76 @@ class OciTests(unittest.TestCase):
             self.cli("remove", name, "--yes")
         self.assertEqual(json.loads(self.cli("list", "--json"))["distributions"], [])
 
+    def private_registry(self):
+        reg = Registry(self, [(tar({"value": b"verified"}), LAYER)], auth=True)
+        self.env.update(PDN_OCI_USERNAME="private-user", PDN_OCI_PASSWORD="private:pass!",
+                        PDN_EVENT_FILE=str(self.base / "events"), PDN_OPERATION_ID="private-pull")
+        self.basic = "Basic " + base64.b64encode(b"private-user:private:pass!").decode()
+        return reg
+
+    def check_private_pull(self, reg, error=None):
+        stdout = self.cli(*reg.args(), error=error)
+        outputs = [stdout, self.stderr, (self.base / "events").read_bytes()]
+        if not error:
+            self.assertEqual(reg.cdn_requests, [(path, None) for path in reg.blobs])
+            outputs.append((self.root / ".pdn-instance").read_bytes())
+        for output in outputs:
+            for secret in ("private-user", "private:pass!", self.basic[6:], TOKEN):
+                self.assertNotIn(secret.encode(), output)
+
+    def test_registry_basic(self):
+        reg = self.private_registry()
+        reg.expected = self.basic
+        reg.challenge = 'Basic realm="private"'
+        self.check_private_pull(reg)
+        self.assertEqual([a for _, a in reg.requests], [None, self.basic, self.basic])
+
+    def test_registry_basic_token_exchange(self):
+        reg = self.private_registry()
+        self.check_private_pull(reg)
+        self.assertEqual([a for _, a in reg.requests], [None, self.basic, reg.expected, reg.expected])
+        self.assertTrue(reg.requests[1][0].startswith("/token?"))
+
+    def test_registry_https_token_service(self):
+        reg = self.private_registry()
+        service = Registry(self, [], tls=True)
+        reg.challenge = f'Bearer realm="{service.url}/token",service="private"'
+        self.check_private_pull(reg)
+        self.assertEqual(service.requests, [("/token?service=private", self.basic)])
+        self.assertEqual([a for _, a in reg.requests], [None, reg.expected, reg.expected])
+
+    def test_registry_rejected_basic(self):
+        reg = self.private_registry()
+        reg.challenge = 'Basic realm="private"'
+        self.check_private_pull(reg, "HTTP 401")
+        self.assertEqual([a for _, a in reg.requests], [None, self.basic])
+
+    def test_registry_direct_token(self):
+        reg = self.private_registry()
+        self.env["PDN_OCI_TOKEN"] = TOKEN
+        self.check_private_pull(reg)
+        self.assertEqual([a for _, a in reg.requests], [reg.expected, reg.expected])
+
+    def test_registry_rejected_token_no_fallback(self):
+        reg = self.private_registry()
+        self.env["PDN_OCI_TOKEN"] = TOKEN
+        reg.expected = "Bearer different"
+        self.check_private_pull(reg, "HTTP 401")
+        self.assertEqual(reg.requests, [(PREFIX + "manifests/latest", "Bearer " + TOKEN)])
+
+    def test_registry_reject_insecure_realm(self):
+        reg = self.private_registry()
+        reg.challenge = f'Bearer realm="{reg.cdn}/token"'
+        self.check_private_pull(reg, "HTTP 401")
+        self.assertEqual(reg.cdn_requests, [])
+        self.assertEqual(reg.requests, [(PREFIX + "manifests/latest", None)])
+
+    def test_registry_reject_header_injection(self):
+        reg = self.private_registry()
+        self.env["PDN_OCI_TOKEN"] = TOKEN + "\r\nX-Test: injected"
+        self.check_private_pull(reg, "invalid OCI token")
+        self.assertEqual(reg.requests, [])
+
     def test_registry_https_pin(self):
         reg = Registry(self, [(tar({"value": b"verified"}), LAYER)], tls=True)
         self.cli(*reg.args("@" + reg.pin))
@@ -378,10 +462,10 @@ class OciTests(unittest.TestCase):
         self.cli(*reg.args(), error="missing linux/arm64")
         self.assertEqual(reg.requests, [(PREFIX + "manifests/latest", None)])
 
-    def test_registry_zstd_preflight(self):
-        reg = Registry(self, [(tar({"first": b""}), LAYER), (b"unsupported", LAYER + "+zstd")])
-        self.cli(*reg.args(), error="zstd")
-        self.assertEqual(reg.requests, [(PREFIX + "manifests/latest", None)])
+    def test_registry_zstd_layer(self):
+        reg = Registry(self, [(tar({"value": b"first"}), LAYER), (ZSTD_LAYER, LAYER + "+zstd")])
+        self.cli(*reg.args())
+        self.assertEqual((self.root / "value").read_bytes(), b"zstd")
 
     def test_registry_bad_manifest_digest(self):
         reg = Registry(self, [(tar({"value": b""}), LAYER)])

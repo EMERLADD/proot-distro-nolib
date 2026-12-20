@@ -17,7 +17,7 @@ PDN 直接下载发行版上游的 rootfs，不依赖 Termux 构建或运行文�
 
 使用 [Alpine 官方 minirootfs](https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/) 的 ARM64 归档。当前回退顺序是 `tuna → ustc → nju → official → dotsrc`，所有来源都必须提供上述相同内容。
 
-这是固定顺序回退，不是自动测速。安装后 apk 仓库跟随成功的下载源；离线安装采用第一个来源的仓库设置。
+默认按此顺序回退。安装后 apk 仓库跟随成功的下载源；离线安装采用第一个来源的仓库设置。
 
 ## Ubuntu
 
@@ -31,7 +31,7 @@ TUNA 和 USTC 镜像对应的 `ubuntu-cdimage/ubuntu-base/releases/24.04/release
 
 当前固定 arm64v8 构建提交 `cf1f4a45447842b45e9952e0f018ae734a7341c7`，构建日期为 20261005、debuerreotype 版本为 0.17，文件为 `trixie/slim/oci/blobs/rootfs.tar.gz`。归档大小与 SHA256 已与[固定提交的 OCI manifest](https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/cf1f4a45447842b45e9952e0f018ae734a7341c7/trixie/slim/oci/blobs/image-manifest.json) 中的 layer 描述核对。
 
-安装只取 rootfs 的 gzip 层，PDN 不因此成为通用 OCI 客户端。目前只配置一个 `official` 入口，指向不可变提交。GitHub `/raw/` 地址若重定向到同一个文件，不能算独立备用源；没有配置经过核验的独立国内镜像。
+内置 Debian 安装只取 rootfs 的 gzip 层。目前只配置一个 `official` 入口，指向不可变提交。GitHub `/raw/` 地址若重定向到同一个文件，不能算独立备用源；没有配置经过核验的独立国内镜像。
 
 ## Arch Linux ARM
 
@@ -48,12 +48,17 @@ TUNA 和 USTC 镜像对应的 `ubuntu-cdimage/ubuntu-base/releases/24.04/release
 ```sh
 pdn mirrors
 pdn mirrors debian
+pdn install alpine --mirror auto
 pdn install alpine --mirror official
 pdn install ubuntu --mirror ustc
 pdn install alpine --archive /路径/alpine-minirootfs-3.24.2-aarch64.tar.gz
 ```
 
-显式指定 `--mirror` 时只尝试该来源；不指定时按固定顺序回退。`--archive` 必须匹配对应发行版的固定大小与摘要，不能与 `--mirror` 同时使用，也不是任意归档导入接口。自备 rootfs 的登录和备份恢复见[中文 CLI 手册](proot-distro-nolib.zh-CN.md)。
+内置发行版默认按固定顺序回退。指定具体镜像名时只尝试该来源。
+
+`--mirror auto` 向多个候选地址并发发送 HTTPS HEAD 请求，优先尝试第一个返回 200 或 206 的来源。探测共用 2.5 秒预算，同步 DNS 解析可能导致超时。响应快并不保证下载速度快。探测全部失败时沿用默认顺序。首选源下载或校验失败时，其余来源按原顺序回退。只有一个来源时跳过探测。Android SDK 可调用 `install("alpine", mirror = "auto")`。OCI 的 `--mirror` 仍指定镜像仓库地址。
+
+`--archive` 必须匹配对应发行版的固定大小与摘要，不能与 `--mirror` 同时使用，也不是任意归档导入接口。自备 rootfs 的登录和备份恢复见[中文 CLI 手册](proot-distro-nolib.zh-CN.md)。
 
 
 上游删除旧归档时需要更新 PDN；程序不会静默接受新的校验值。发行版内各软件的许可仍由各自上游决定。

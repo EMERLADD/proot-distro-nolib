@@ -14,12 +14,14 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
 #define PDN_VERSION_ONLY
 #include "proot.h"
 #undef PDN_VERSION_ONLY
 
+#include "pdn_dir.h"
 #include "pdn_distros.h"
 #include "pdn_events.h"
 #include "pdn_json.h"
@@ -28,7 +30,6 @@
 #include "pdn_recovery.h"
 #include <sys/wait.h>
 
-char *pdn_rootfs_base(void);
 static volatile sig_atomic_t cancelled;
 
 static void cancel_install(int signal_number)
@@ -82,7 +83,7 @@ static int archive_problem(struct archive *archive, int writing)
 
 static int rootfs_error(const char *action, const char *path, int code)
 {
-    const char *configured = getenv("PDN_ROOTFS_DIR");
+    const char *configured = getenv(PDN_ROOTFS_ENV);
     const char *kind = code == EACCES || code == EPERM ? "directory_permission" :
                        code == EROFS ? "directory_read_only" :
                        code == ENOTDIR ? "directory_not_directory" :
@@ -92,11 +93,11 @@ static int rootfs_error(const char *action, const char *path, int code)
     pdn_events_problem(kind, "Cannot access rootfs directory",
                        !strcmp(kind, "storage_full") ? "Free storage or quota in the selected rootfs location, then retry" :
                        !strcmp(kind, "out_of_memory") ? "Free memory and retry" :
-                       "Set PDN_ROOTFS_DIR to a writable directory");
+                       "Set " PDN_ROOTFS_ENV " to a writable directory");
     fprintf(stderr, "pdn: cannot %s rootfs directory '%s': %s (errno=%d)\n",
             action, path, strerror(code), code);
-    fprintf(stderr, "pdn: rootfs location selected by %s; set PDN_ROOTFS_DIR to a writable directory.\n",
-            configured && *configured ? "PDN_ROOTFS_DIR" : "$HOME/.local/share/pdn/rootfs");
+    fprintf(stderr, PDN_MANAGER ": rootfs location selected by %s; set " PDN_ROOTFS_ENV " to a writable directory.\n",
+            configured && *configured ? PDN_ROOTFS_ENV : "$HOME/" PDN_ROOTFS_DEFAULT);
     return -1;
 }
 
@@ -649,7 +650,7 @@ int pdn_cache(const char *name, int clearing, int json, int yes)
     errno = 0;
     base = pdn_rootfs_base();
     if (!base || !*base) {
-        problem(!base && errno == ENOMEM ? "out_of_memory" : "directory_missing", "set PDN_ROOTFS_DIR or HOME");
+        problem(!base && errno == ENOMEM ? "out_of_memory" : "directory_missing", "set " PDN_ROOTFS_ENV " or HOME");
         goto done;
     }
     if (*base == '/') absolute = strdup(base);
@@ -787,8 +788,62 @@ done:
     return result;
 }
 
+/* HEAD is advisory. Keep every source eligible for a verified GET. */
+static int probe_mirrors(const struct distro *distro, size_t count)
+{
+    CURL *handles[sizeof(distro->mirrors) / sizeof(distro->mirrors[0])] = {0};
+    const char *ca = getenv("PDN_CA_BUNDLE");
+    struct timespec start, now;
+    int winner = -1, running;
+    if (count < 2 || cancelled || clock_gettime(CLOCK_MONOTONIC, &start)) return -1;
+    CURLM *multi = curl_multi_init();
+    if (!multi) return -1;
+    for (size_t i = 0; i < count; i++) {
+        CURL *curl = curl_easy_init();
+        if (!curl) continue;
+        if (curl_easy_setopt(curl, CURLOPT_URL, distro->mirrors[i].url) ||
+            curl_easy_setopt(curl, CURLOPT_USERAGENT, "proot-distro-nolib/" PDN_VERSION) ||
+            curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https") ||
+            curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "https") ||
+            curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L) ||
+            curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 3L) ||
+            curl_easy_setopt(curl, CURLOPT_NOBODY, 1L) ||
+            curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 2500L) ||
+            (ca && *ca && curl_easy_setopt(curl, CURLOPT_CAINFO, ca)) ||
+            curl_multi_add_handle(multi, curl) != CURLM_OK) {
+            curl_easy_cleanup(curl);
+            continue;
+        }
+        handles[i] = curl;
+    }
+    while (!cancelled && curl_multi_perform(multi, &running) == CURLM_OK) {
+        CURLMsg *msg;
+        int remaining;
+        while ((msg = curl_multi_info_read(multi, &remaining))) {
+            long code = 0;
+            if (msg->msg != CURLMSG_DONE || msg->data.result != CURLE_OK) continue;
+            curl_easy_getinfo(msg->easy_handle, CURLINFO_RESPONSE_CODE, &code);
+            if (code != 200 && code != 206) continue;
+            for (size_t i = 0; i < count; i++)
+                if (handles[i] == msg->easy_handle) { winner = (int)i; goto done; }
+        }
+        if (!running || cancelled || clock_gettime(CLOCK_MONOTONIC, &now)) break;
+        long left = 2500 - (now.tv_sec - start.tv_sec) * 1000 - (now.tv_nsec - start.tv_nsec) / 1000000;
+        if (left <= 0 || curl_multi_poll(multi, NULL, 0, left > 100 ? 100 : (int)left, NULL) != CURLM_OK)
+            break;
+    }
+ done:
+    for (size_t i = 0; i < count; i++) {
+        if (!handles[i]) continue;
+        curl_multi_remove_handle(multi, handles[i]);
+        curl_easy_cleanup(handles[i]);
+    }
+    curl_multi_cleanup(multi);
+    return winner;
+}
+
 static int download_mirrors(const struct distro *distro, const struct mirror *mirrors, size_t count,
-                            int selected, const char *path)
+                            int selected, int probe, const char *path)
 {
     unsigned char digest[32];
     char filename[135];
@@ -805,8 +860,16 @@ static int download_mirrors(const struct distro *distro, const struct mirror *mi
         problem("archive_hash_failed", "invalid pinned archive digest"); goto done;
     }
     if (fchdir(cache) < 0) { system_error("file_io_failed", "cannot enter download cache", errno); goto done; }
-    for (i = 0; i < count; i++) {
-        if (selected >= 0 && i != (size_t)selected) continue;
+    size_t order[sizeof(distro->mirrors) / sizeof(distro->mirrors[0])];
+    int first = probe ? probe_mirrors(distro, count) : selected;
+    size_t attempts = 0;
+    if (first >= 0) order[attempts++] = (size_t)first;
+    if (selected < 0) {
+        for (i = 0; i < count; i++)
+            if ((int)i != first) order[attempts++] = i;
+    }
+    for (size_t attempt = 0; attempt < attempts; attempt++) {
+        i = order[attempt];
         if (cancelled) goto done;
         if (mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
                        (const unsigned char *)mirrors[i].url, strlen(mirrors[i].url), digest)) {
@@ -839,8 +902,7 @@ static int download_mirrors(const struct distro *distro, const struct mirror *mi
             }
         }
         if (cancelled) goto done;
-        if (selected >= 0) break;
-        if (i + 1 < count) fprintf(stderr, "Mirror %s failed; trying the next source.\n", mirrors[i].name);
+        if (attempt + 1 < attempts) fprintf(stderr, "Mirror %s failed; trying the next source.\n", mirrors[i].name);
     }
     error("no mirror provided a verified rootfs archive");
  done:
@@ -901,6 +963,7 @@ static int extract(const struct distro *distro, const char *path)
     archive_read_support_filter_none(input);
     archive_read_support_filter_gzip(input);
     archive_read_support_filter_xz(input);
+    archive_read_support_filter_zstd(input);
     archive_read_support_format_tar(input);
     archive_write_disk_set_options(output, ARCHIVE_EXTRACT_PERM | ARCHIVE_EXTRACT_TIME |
         ARCHIVE_EXTRACT_SECURE_SYMLINKS | ARCHIVE_EXTRACT_SECURE_NODOTDOT |
@@ -1210,7 +1273,8 @@ int pdn_install_as(const char *name, const char *local_archive, const char *mirr
     size_t count = 0, i;
     while (count < 5 && mirrors[count].name) count++;
     int selected = -1, downloaded = 0;
-    if (mirror_name && !image) {
+    int probe = !image && mirror_name && !strcasecmp(mirror_name, "auto");
+    if (mirror_name && !image && !probe) {
         for (i = 0; i < count; i++)
             if (!strcasecmp(mirror_name, mirrors[i].name)) { selected = (int)i; break; }
         if (selected < 0) return problem("mirror_invalid", "unknown mirror; run pdn mirrors") != 0;
@@ -1225,7 +1289,7 @@ int pdn_install_as(const char *name, const char *local_archive, const char *mirr
     if (!base || !*base) {
         int missing = !base && base_errno == ENOMEM;
         free(base);
-        return problem(missing ? "out_of_memory" : "directory_missing", "set PDN_ROOTFS_DIR or HOME") != 0;
+        return problem(missing ? "out_of_memory" : "directory_missing", "set " PDN_ROOTFS_ENV " or HOME") != 0;
     }
     if (local_archive && !(archive = !strcmp(local_archive, "-") ? strdup("-") : realpath(local_archive, NULL))) {
         int saved = errno; free(base); return system_error("file_io_failed", "local archive not found", saved) != 0;
@@ -1274,7 +1338,7 @@ int pdn_install_as(const char *name, const char *local_archive, const char *mirr
         } else if (url) {
             if (download(&distro, url, "rootfs.tar.gz") != 0) goto restore;
         } else {
-            downloaded = download_mirrors(&distro, mirrors, count, selected, "rootfs.tar.gz");
+            downloaded = download_mirrors(&distro, mirrors, count, selected, probe, "rootfs.tar.gz");
             if (downloaded < 0) goto restore;
         }
         free(archive);

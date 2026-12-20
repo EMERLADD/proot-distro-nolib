@@ -18,7 +18,7 @@ fi
 package=proot-distro-nolib-$tag-android-arm64.tar.gz
 aar=pdn-engine-$version.aar
 lite=pdn-engine-lite-$version.aar
-for asset in "$package" "$aar" "$lite" pdn proot-loader libpdn.so libproot-loader.so SHA256SUMS; do
+for asset in "$package" "$aar" "$lite" pdn chdn chroot-distro-nolib proot-loader libpdn.so libproot-loader.so SHA256SUMS; do
     if [ ! -s "build/packages/$asset" ]; then
         echo "Missing or empty release asset: build/packages/$asset" >&2
         exit 1
@@ -43,6 +43,7 @@ cat >> "$notes" <<EOF
 - \`$lite\`：兼容旧 lite 下载名称的别名，与上述 AAR 字节相同，保留全部 PDN 终端功能；Kotlin 标准库由宿主提供。
 - \`libpdn.so\`、\`libproot-loader.so\`：放入 \`jniLibs/arm64-v8a/\` 的 ELF 可执行程序。
 - \`pdn\`、\`proot-loader\`：同版本的原始 ARM64 ELF。
+- \`chdn\`、\`chroot-distro-nolib\`：同一个 ARM64 chroot 程序。登录和执行需要 root 权限，请仅运行可信的 rootfs。
 - \`$package\`：完整原生程序、对应源码、依赖源码与许可证。
 - \`SHA256SUMS\`：附件的 SHA256 校验值。
 
@@ -56,6 +57,6 @@ gh release create "$tag" --repo "$repository" --target "$commit" \
     --title "$tag — proot-distro-nolib ARM64" "$@" \
     --notes-file "$notes" \
     "build/packages/$package" "build/packages/$aar" "build/packages/$lite" \
-    build/packages/pdn build/packages/proot-loader \
+    build/packages/pdn build/packages/chdn build/packages/chroot-distro-nolib build/packages/proot-loader \
     build/packages/libpdn.so build/packages/libproot-loader.so \
     build/packages/SHA256SUMS

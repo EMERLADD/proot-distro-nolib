@@ -25,7 +25,7 @@ NAME=proot-distro-nolib-v$VERSION-android-arm64
 BUNDLE=$STAGE/$NAME
 SOURCE=$STAGE/proot-distro-nolib-source
 mkdir -p "$BUNDLE/licenses" "$BUNDLE/docs" "$SOURCE"
-cp "$OUT_DIR/pdn" "$OUT_DIR/proot-distro-nolib" "$OUT_DIR/proot-loader" "$OUT_DIR/SHA256SUMS" "$BUNDLE/"
+cp "$OUT_DIR/pdn" "$OUT_DIR/chdn" "$OUT_DIR/chroot-distro-nolib" "$OUT_DIR/proot-distro-nolib" "$OUT_DIR/proot-loader" "$OUT_DIR/SHA256SUMS" "$BUNDLE/"
 cp -R "$OUT_DIR/jniLibs" "$BUNDLE/"
 cp "$PROJECT_ROOT/README.md" "$PROJECT_ROOT/README.en.md" "$PROJECT_ROOT/CHANGELOG.md" "$PROJECT_ROOT/CHANGELOG.en.md" "$PROJECT_ROOT/LICENSE" "$BUNDLE/"
 cp -R "$PROJECT_ROOT/docs/." "$BUNDLE/docs/"
@@ -40,13 +40,13 @@ tar -xf "$STAGE/project.tar" -C "$SOURCE"
 git -C "$PROJECT_ROOT/vendor/samba" archive --format=tar "$SAMBA_COMMIT" lib/talloc COPYING > "$STAGE/talloc.tar"
 mkdir -p "$SOURCE/vendor/samba" "$SOURCE/build/proot-distro-nolib/deps/downloads"
 tar -xf "$STAGE/talloc.tar" -C "$SOURCE/vendor/samba"
-for dependency in mbedtls.tar.bz2 curl.tar.xz libarchive.tar.xz zlib.tar.gz; do
+for dependency in mbedtls.tar.bz2 curl.tar.xz libarchive.tar.xz zlib.tar.gz xz-5.8.5.tar.gz zstd-1.5.7.tar.gz; do
     cp "$PROJECT_ROOT/build/proot-distro-nolib/deps/downloads/$dependency" "$SOURCE/build/proot-distro-nolib/deps/downloads/"
 done
 cp "$BUNDLE/BUILD-INFO.txt" "$SOURCE/BUILD-INFO.txt"
 tar -czf "$BUNDLE/source.tar.gz" -C "$STAGE" proot-distro-nolib-source
 tar -czf "$PACKAGE_DIR/$NAME.tar.gz" -C "$STAGE" "$NAME"
-cp "$OUT_DIR/pdn" "$OUT_DIR/proot-loader" "$PACKAGE_DIR/"
+cp "$OUT_DIR/pdn" "$OUT_DIR/chdn" "$OUT_DIR/chroot-distro-nolib" "$OUT_DIR/proot-loader" "$PACKAGE_DIR/"
 cp "$OUT_DIR/jniLibs/arm64-v8a/libpdn.so" "$OUT_DIR/jniLibs/arm64-v8a/libproot-loader.so" "$PACKAGE_DIR/"
-(cd "$PACKAGE_DIR" && sha256sum "$NAME.tar.gz" pdn proot-loader libpdn.so libproot-loader.so > SHA256SUMS)
+(cd "$PACKAGE_DIR" && sha256sum "$NAME.tar.gz" pdn chdn chroot-distro-nolib proot-loader libpdn.so libproot-loader.so > SHA256SUMS)
 printf 'Packaged: %s/%s.tar.gz\n' "$PACKAGE_DIR" "$NAME"

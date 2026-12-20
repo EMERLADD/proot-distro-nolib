@@ -28,7 +28,7 @@ def package(aar, root):
                         (root / 'src/proot/src/cli/proot.h').read_text(), re.M).group(1)
     output = root / 'build/packages'
     names = [f'proot-distro-nolib-v{version}-android-arm64.tar.gz',
-             'pdn', 'proot-loader', 'libpdn.so', 'libproot-loader.so']
+             'pdn', 'chdn', 'chroot-distro-nolib', 'proot-loader', 'libpdn.so', 'libproot-loader.so']
     for name in names:
         if not (output / name).is_file():
             raise ValueError(f'Missing release asset: {name}')

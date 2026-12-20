@@ -2,6 +2,16 @@
 
 [简体中文](CHANGELOG.md) | English · [README](README.en.md)
 
+## v1.2.0 — 2026-12-21
+
+**`chdn` (`chroot-distro-nolib`)** is a standalone Linux backend for root users with no PRoot or talloc dependency. Its default `CHDN_ROOTFS_DIR` is separate from PDN’s. Each session isolates mounts with `unshare(CLONE_NEWNS)` and `MS_REC | MS_PRIVATE`. Mounts disappear when the namespace is destroyed. The kernel enforces `--bind-ro`, and nonzero UIDs receive the Android networking groups `AID_INET` (3003) and `AID_NET_RAW` (3004). See the [English](CHDN.en.md) and [Chinese](CHDN.md) guides.
+
+A statically linked, decompressor-only build of **`libzstd`** (zstd 1.5.7, BSD-3-Clause) adds `.tar.zst` support for custom rootfs imports, backup restores and OCI image layers.
+
+Private OCI registries can issue Basic or Bearer challenges. Set `PDN_OCI_USERNAME` and `PDN_OCI_PASSWORD` or supply `PDN_OCI_TOKEN` directly. Credentials are never persisted or logged.
+
+`--mirror auto` uses `curl_multi` to send concurrent HTTPS HEAD requests within a shared 2.5-second budget. It tries the first successful mirror and falls back automatically if probing or downloading fails.
+
 ## v1.1.0 — 2026-12-21
 
 Pull OCI/Docker images from Registry v2 with `pdn install oci --as <name> --image <ref> [--mirror <host|url>]`. Import a `docker save` or OCI layout archive from a file or stdin with `pdn install oci --as <name> --archive <path|->`.

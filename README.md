@@ -2,11 +2,13 @@
 
 简体中文 | [English](README.en.md)
 
+**[已获取 root 权限？使用 chdn 通过内核 chroot 运行 Linux →](CHDN.md)**
+
 **ARM64 Android**。当前版本见 [GitHub Releases](https://github.com/EMERLADD/proot-distro-nolib/releases)，功能更新见 [CHANGELOG](CHANGELOG.md)。
 
 面向 ARM64 Android 的免 root Linux 发行版管理器与可嵌入 SDK。无需 Termux，即可运行 Debian、Ubuntu、Alpine 和 Arch。
 
-[![Maven Central](https://img.shields.io/badge/Maven_Central-1.1.0-0969da)](https://central.sonatype.com/artifact/io.github.emerladd/pdn-engine/1.1.0)
+[![Maven Central](https://img.shields.io/badge/Maven_Central-1.2.0-0969da)](https://central.sonatype.com/artifact/io.github.emerladd/pdn-engine/1.2.0)
 
 ## 快速开始
 
@@ -107,7 +109,7 @@ AAR 包含 Java/Kotlin 接口，以及 PDN、配套加载器和 PTY JNI 三个�
 
 ```kotlin
 dependencies {
-    implementation("io.github.emerladd:pdn-engine:1.1.0")
+    implementation("io.github.emerladd:pdn-engine:1.2.0")
 }
 ```
 
@@ -191,7 +193,7 @@ PdnTask task = operations.start(pdn.install("alpine"), listener);
 - **运行平台**：当前提供 ARM64 Android；不提供跨架构模拟，也不能保证所有 ROM、App 或权限环境可运行。
 - **权限和隔离**：PRoot 不提供真实 root，也不是安全隔离边界。Shizuku/shell 权限同样受 Android 限制；Linux 内的独立 adb 客户端不在这里描述的调试链路支持范围。
 - **系统调用兼容性**：原始 ELF 根据宿主已有的 seccomp 过滤器及查询结果选择追踪路径；已有过滤器、查询失败或显式禁用时使用完整追踪。普通 App 与 AAR 使用兼容策略。
-- **发行版来源**：支持内置的固定归档、从本地文件、标准输入或 HTTP/HTTPS URL 导入的自定义 rootfs 归档（`.tar`、`.tar.gz`、`.tar.xz`）和 OCI/Docker 镜像。可用 `--image` 从 Registry v2 拉取镜像（可选 `--mirror`），或用 `--archive` 导入本地 `docker save` 或 OCI 布局的 tar 包。暂不支持 zstd 压缩的 OCI 层和自动镜像测速。
+- **发行版来源**：支持内置的固定归档、从本地文件、标准输入或 HTTP/HTTPS URL 导入的自定义 rootfs 归档（`.tar`、`.tar.gz`、`.tar.xz`、`.tar.zst`）和 OCI/Docker 镜像。可用 `--image` 从 Registry v2 拉取镜像（可选 `--mirror`），或用 `--archive` 导入本地 `docker save` 或 OCI 布局的 tar 包。支持 zstd 压缩的 OCI 层，暂不支持自动镜像测速。
 - **界面与后台**：AAR 提供终端会话能力，不附带终端渲染控件或完整桌面；没有自动后台会话服务。使用 Shizuku 入口时应保持宿主前台。
 - **发布与更新**：设备本地自动拉源码、打补丁并更新 PRoot 的高级功能尚未实现。
 - **旧 pr 接口**：AAR 不包含旧 pr 原生组件；保留的兼容类中，依赖旧 pr-cli 的方法不能只靠 PDN AAR 运行。

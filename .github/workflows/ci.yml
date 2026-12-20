@@ -60,6 +60,8 @@ jobs:
             build/packages/*.so
             build/packages/*.aar
             build/packages/pdn
+            build/packages/chdn
+            build/packages/chroot-distro-nolib
             build/packages/proot-loader
             build/packages/SHA256SUMS
           if-no-files-found: error

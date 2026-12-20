@@ -115,7 +115,7 @@ pdn install custom --as <name> --archive <path|-> [--sha256 <hex>]
 pdn install custom --as <name> --url <http(s)://...> [--sha256 <hex>]
 ```
 
-可从本地文件、标准输入（`--archive -`）或 HTTP/HTTPS URL 导入。PDN 仅补齐缺失的 DNS 配置和 CA 证书包，保留已有文件和软件源设置。支持 `.tar`、`.tar.gz` 和 `.tar.xz`。可选参数 `--sha256 <hex>` 用于在解压前校验归档的 SHA256（64 位十六进制值）。
+可从本地文件、标准输入（`--archive -`）或 HTTP/HTTPS URL 导入。PDN 仅补齐缺失的 DNS 配置和 CA 证书包，保留已有文件和软件源设置。支持 `.tar`、`.tar.gz`、`.tar.xz` 和 `.tar.zst`。可选参数 `--sha256 <hex>` 用于在解压前校验归档的 SHA256（64 位十六进制值）。
 
 ### 导入 OCI/Docker 镜像
 
@@ -126,7 +126,7 @@ pdn install oci --as <name> --archive <path|->
 
 用 `--image` 从 Registry v2 拉取镜像（如 `alpine:3.21`），可用 `--mirror` 指定镜像站主机名或 URL。PDN 自动处理 Bearer 令牌认证，并从多架构索引中选择 `linux/arm64`。用 `--archive` 可从本地文件或标准输入（`-`）读取 `docker save` 或 OCI 布局的 tar 包。
 
-PDN 从底层到顶层依次应用镜像层，支持 `.tar`、`.tar.gz` 和 `.tar.xz`，暂不支持 zstd。白化标记（whiteout）`.wh.<name>` 删除下层的同名条目，`.wh..wh..opq` 隐藏该目录中来自下层的所有条目。两种标记均保留当前层的条目。
+PDN 从底层到顶层依次应用镜像层，支持 `.tar`、`.tar.gz`、`.tar.xz` 和 `.tar.zst`。白化标记（whiteout）`.wh.<name>` 删除下层的同名条目，`.wh..wh..opq` 隐藏该目录中来自下层的所有条目。两种标记均保留当前层的条目。
 
 PDN 仅补齐缺失的 DNS 配置和 CA 证书包，保留已有文件和软件源设置。
 

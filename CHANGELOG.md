@@ -2,6 +2,16 @@
 
 简体中文 | [English](CHANGELOG.en.md) · [返回 README](README.md)
 
+## v1.2.0 — 2026-12-21
+
+新增独立的 **`chdn`（`chroot-distro-nolib`）**，供 root 用户运行 Linux，无需 PRoot 或 talloc。`CHDN_ROOTFS_DIR` 默认与 PDN 分开。使用 `unshare(CLONE_NEWNS)` 和 `MS_REC | MS_PRIVATE` 隔离挂载，命名空间销毁时自动清理。内核强制执行 `--bind-ro` 只读限制。切换到非零 UID 时加入 Android 网络组 `AID_INET`（3003）和 `AID_NET_RAW`（3004）。详见[中文指南](CHDN.md)和[英文指南](CHDN.en.md)。
+
+静态链接仅含解压功能的 **`libzstd`**（zstd 1.5.7，BSD-3-Clause），自定义 rootfs 导入、备份恢复和 OCI 镜像层均支持 `.tar.zst`。
+
+私有 OCI 仓库支持 Basic 和 Bearer 认证质询。可设置 `PDN_OCI_USERNAME` 和 `PDN_OCI_PASSWORD`，或直接提供 `PDN_OCI_TOKEN`。凭据不写入磁盘或日志。
+
+`--mirror auto` 使用 `curl_multi` 并发发送 HTTPS HEAD 请求，所有镜像源共享 2.5 秒探测时限。优先使用最先响应成功的源，探测或下载失败时自动回退。
+
 ## v1.1.0 — 2026-12-21
 
 使用 `pdn install oci --as <name> --image <ref> [--mirror <host|url>]` 从 Registry v2 拉取 OCI/Docker 镜像，或使用 `pdn install oci --as <name> --archive <path|->` 从文件或标准输入导入 `docker save` 或 OCI 布局归档。

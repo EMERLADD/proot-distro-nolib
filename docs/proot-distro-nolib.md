@@ -147,7 +147,7 @@ pdn install custom --as <name> --archive <path|-> [--sha256 <hex>]
 pdn install custom --as <name> --url <http(s)://...> [--sha256 <hex>]
 ```
 
-Import a `.tar`, `.tar.gz` or `.tar.xz` archive from a local file, stdin
+Import a `.tar`, `.tar.gz`, `.tar.xz` or `.tar.zst` archive from a local file, stdin
 (`--archive -`) or an HTTP/HTTPS URL. Optionally pass `--sha256 <hex>` to
 verify the archive against a 64-digit hexadecimal SHA256 before extraction.
 
@@ -167,7 +167,7 @@ token challenges and selects `linux/arm64` from multi-architecture indexes.
 Use `--archive` to read a `docker save` or OCI layout tar from a file or stdin (`-`).
 
 PDN applies layers from base to top. Supported layer formats are `.tar`,
-`.tar.gz` and `.tar.xz`. zstd is unsupported. A whiteout `.wh.<name>` removes
+`.tar.gz`, `.tar.xz` and `.tar.zst`. A whiteout `.wh.<name>` removes
 the named entry from lower layers. An opaque marker `.wh..wh..opq` hides all
 lower-layer entries in that directory. Both preserve entries in the current layer.
 

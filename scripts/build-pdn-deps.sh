@@ -18,6 +18,7 @@ fetch curl.tar.xz https://curl.se/download/curl-8.22.0.tar.xz f7ef3ae8a22e521f28
 fetch libarchive.tar.xz https://www.libarchive.org/downloads/libarchive-3.8.9.tar.xz 888c934f9d95648ecb9163dc8e23ab80a476ecb81a8f1154704a227b5b676dde
 fetch zlib.tar.gz https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16
 fetch xz-5.8.5.tar.gz https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz 7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789
+fetch zstd-1.5.7.tar.gz https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3
 prepare() {
     name=$1
     rm -rf "$DEPS/$name-src"
@@ -68,15 +69,26 @@ if [ ! -f "$DEPS/xz-5.8.5.done" ]; then
     rm -f "$DEPS/archive.done"
     printf 'done\n' > "$DEPS/xz-5.8.5.done"
 fi
+if [ ! -f "$DEPS/zstd-1.5.7.done" ] || [ ! -f "$PREFIX/include/zstd_errors.h" ]; then
+    prepare zstd zstd-1.5.7.tar.gz
+    make -C "$DEPS/zstd-src/lib" -j "${JOBS:-2}" CC="$CC" AR="$AR" CFLAGS="$CFLAGS -Os" \
+        ZSTD_LIB_COMPRESSION=0 ZSTD_LEGACY_SUPPORT=0 libzstd.a
+    cp "$DEPS/zstd-src/lib/libzstd.a" "$PREFIX/lib/"
+    cp "$DEPS/zstd-src/lib/zstd.h" "$DEPS/zstd-src/lib/zstd_errors.h" "$PREFIX/include/"
+    rm -f "$DEPS/archive.done"
+    printf 'done\n' > "$DEPS/zstd-1.5.7.done"
+fi
 if [ ! -f "$DEPS/archive.done" ]; then
     prepare archive libarchive.tar.xz
     (cd "$DEPS/archive-src" && CPPFLAGS="$CPPFLAGS -I$DEPS/archive-src/contrib/android/include" ./configure --host=aarch64-linux-android --prefix="$PREFIX" \
         --disable-shared --enable-static --disable-bsdtar --disable-bsdcpio --disable-bsdcat --disable-bsdunzip \
         --without-openssl --without-mbedtls --without-nettle --without-bz2lib --with-lzma \
-        --without-zstd --without-lz4 --without-libb2 --without-xml2 --without-expat \
+        --with-zstd --without-lz4 --without-libb2 --without-xml2 --without-expat \
         --without-iconv --disable-acl --disable-xattr \
         && grep -q '^#define HAVE_LIBLZMA 1$' config.h \
         && grep -q '^#define HAVE_LZMA_H 1$' config.h \
+        && grep -q '^#define HAVE_LIBZSTD 1$' config.h \
+        && grep -q '^#define HAVE_ZSTD_H 1$' config.h \
         && make -j "${JOBS:-2}" && make install)
     printf 'done\n' > "$DEPS/archive.done"
 fi
@@ -86,3 +98,4 @@ cp "$DEPS/curl-src/COPYING" "$PREFIX/licenses/curl.txt"
 cp "$DEPS/archive-src/COPYING" "$PREFIX/licenses/libarchive.txt"
 cp "$DEPS/zlib-src/LICENSE" "$PREFIX/licenses/zlib.txt"
 cp "$DEPS/xz-src/COPYING.0BSD" "$PREFIX/licenses/xz.txt"
+cp "$DEPS/zstd-src/LICENSE" "$PREFIX/licenses/zstd.txt"

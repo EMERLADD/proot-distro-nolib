@@ -4,6 +4,7 @@
 #define PDN_OPTION_MAX 256
 
 typedef struct {
+    char bind_kind[PDN_OPTION_MAX];
     char *binds[PDN_OPTION_MAX];
     char *env[PDN_OPTION_MAX];
     int bind_count;

@@ -50,8 +50,29 @@ make -C "$WORK_DIR/src" -j"${JOBS:-2}" \
     PDN_WITH_INSTALL=1 CC="$CC $CC_FLAGS" AR="$AR" STRIP="$STRIP" \
     OBJCOPY="$OBJCOPY" OBJDUMP="$OBJDUMP" GIT=true \
     CFLAGS="-Wall -Wextra -O2 -I$TALLOC_SRC -I$PDN_DEPS/include ${EXTRA_CFLAGS:-}" \
-    LDFLAGS="-L$WORK_DIR -ltalloc -L$PDN_DEPS/lib -lcurl -larchive -llzma -lmbedtls -lmbedx509 -lmbedcrypto -lz -Wl,-z,noexecstack,-z,max-page-size=16384 ${EXTRA_LDFLAGS:-}" \
+    LDFLAGS="-L$WORK_DIR -ltalloc -L$PDN_DEPS/lib -lcurl -larchive -llzma -lzstd -lmbedtls -lmbedx509 -lmbedcrypto -lz -Wl,-z,noexecstack,-z,max-page-size=16384 ${EXTRA_LDFLAGS:-}" \
     proot
+
+# Standalone manager and kernel backend. Keep PRoot and talloc out of this link.
+(
+    cd "$WORK_DIR/src"
+    "$CC" $CC_FLAGS -Wall -Wextra -O2 -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 \
+        -DPDN_WITH_INSTALL -DPDN_CHROOT_ONLY -I. -I"$PDN_DEPS/include" \
+        ${EXTRA_CFLAGS:-} cli/pdn.c cli/pdn_chroot.c cli/pdn_config.c cli/pdn_events.c \
+        cli/pdn_install.c cli/pdn_oci.c cli/pdn_backup.c cli/pdn_instance.c \
+        cli/pdn_recovery.c cli/pdn_remove.c -L"$PDN_DEPS/lib" -lcurl -larchive \
+        -llzma -lzstd -lmbedtls -lmbedx509 -lmbedcrypto -lz \
+        -Wl,-z,noexecstack,-z,max-page-size=16384 ${EXTRA_LDFLAGS:-} -o chdn
+    "$STRIP" -o "$OUT_DIR/chdn" chdn
+)
+cp "$OUT_DIR/chdn" "$OUT_DIR/chroot-distro-nolib"
+chmod 755 "$OUT_DIR/chdn" "$OUT_DIR/chroot-distro-nolib"
+"$READELF" -d "$OUT_DIR/chdn" > "$OUT_DIR/chdn-dynamic.txt"
+if grep -E 'RPATH|RUNPATH' "$OUT_DIR/chdn-dynamic.txt" >&2 ||
+    grep NEEDED "$OUT_DIR/chdn-dynamic.txt" | grep -Ev '\[(libc|libdl)\.so\]' >&2; then
+    echo 'Unexpected dynamic dependency or search path in chdn' >&2
+    exit 1
+fi
 
 cp "$WORK_DIR/src/proot" "$OUT_DIR/proot-distro-nolib.debug"
 "$STRIP" -o "$OUT_DIR/proot-distro-nolib" "$WORK_DIR/src/proot"
@@ -68,7 +89,7 @@ if grep NEEDED "$OUT_DIR/dynamic.txt" | grep -Ev '\[(libc|libdl)\.so\]' >&2; the
     exit 1
 fi
 if LC_ALL=C grep -aiE 'termux|/data/data/|/data/user/|/home/' \
-    "$OUT_DIR/proot-distro-nolib" "$OUT_DIR/proot-loader" > /dev/null; then
+    "$OUT_DIR/proot-distro-nolib" "$OUT_DIR/proot-loader" "$OUT_DIR/chdn" > /dev/null; then
     echo 'Unexpected host path or dependency in release binaries' >&2
     exit 1
 fi
@@ -77,6 +98,6 @@ cp "$OUT_DIR/proot-distro-nolib" "$OUT_DIR/pdn"
 mkdir -p "$OUT_DIR/jniLibs/arm64-v8a"
 cp "$OUT_DIR/pdn" "$OUT_DIR/jniLibs/arm64-v8a/libpdn.so"
 cp "$OUT_DIR/proot-loader" "$OUT_DIR/jniLibs/arm64-v8a/libproot-loader.so"
-(cd "$OUT_DIR" && sha256sum proot-distro-nolib pdn proot-loader \
+(cd "$OUT_DIR" && sha256sum proot-distro-nolib pdn chdn chroot-distro-nolib proot-loader \
     jniLibs/arm64-v8a/libpdn.so jniLibs/arm64-v8a/libproot-loader.so > SHA256SUMS)
 echo "Built: $OUT_DIR/proot-distro-nolib"

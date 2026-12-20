@@ -9,10 +9,17 @@
 #include <unistd.h>
 
 #include "cli/pdn_config.h"
+#include "cli/pdn_dir.h"
 #include "cli/pdn_events.h"
 #include "cli/pdn_json.h"
 #include "cli/pdn_instance.h"
+#ifdef PDN_CHROOT_ONLY
+#include "cli/pdn_chroot.h"
+#define PDN_VERSION_ONLY
+#include "cli/proot.h"
+#else
 #include "cli/pdn_exec_policy.h"
+#endif
 
 #ifdef PDN_WITH_INSTALL
 int pdn_install_as(const char *name, const char *local_archive, const char *mirror_name, const char *alias, const char *url, const char *sha256, const char *image);
@@ -27,16 +34,19 @@ int pdn_clone(const char *source, const char *target);
 int pdn_rename(const char *source, const char *target);
 #endif
 
+#ifndef PDN_CHROOT_ONLY
 int proot_main(int argc, char *const argv[]);
+#endif
 int pdn_remove(const char *requested, int yes);
 
 static int fail(const char *message, const char *value)
 {
-    fprintf(stderr, "pdn: %s: %s\n", message, value);
+    fprintf(stderr, PDN_MANAGER ": %s: %s\n", message, value);
     pdn_events_problem("invalid_argument", message, "Check the selected rootfs and arguments; see pdn help");
     return 2;
 }
 
+#ifndef PDN_CHROOT_ONLY
 /* Per invocation, never read policy from a guest-controlled environment/file. */
 PdnExecRule pdn_exec_rules[PDN_EXEC_RULE_LIMIT];
 unsigned pdn_exec_rule_count;
@@ -67,9 +77,10 @@ static int policy_command(const char *name)
     return 1;
 }
 
+#endif
 static int coded_fail(const char *code, const char *message, const char *value)
 {
-    fprintf(stderr, "pdn: %s: %s\n", message, value);
+    fprintf(stderr, PDN_MANAGER ": %s: %s\n", message, value);
     const char *advice = !strcmp(code, "operation_busy") ? "Wait for the operation to finish or exit the rootfs sessions, then retry" :
         !strcmp(code, "lock_failed") ? "Check filesystem locking support and permissions; inspect stderr" :
         !strcmp(code, "out_of_memory") ? "Free memory and retry" :
@@ -91,14 +102,14 @@ static const char *directory_code(int code, const char *missing)
 
 static int root_error(const char *message, const char *value, int code)
 {
-    fprintf(stderr, "pdn: %s: %s\n", message, value);
+    fprintf(stderr, PDN_MANAGER ": %s: %s\n", message, value);
     const char *classification = directory_code(code, "rootfs_missing");
     char detail[1024];
     snprintf(detail, sizeof(detail), "%s: %s", value, message);
     if (classification)
-        pdn_events_problem(classification, detail, "Check PDN_ROOTFS_DIR or --rootfs; install the distro and select an accessible Linux rootfs directory");
+        pdn_events_problem(classification, detail, "Check " PDN_ROOTFS_ENV " or --rootfs; install the distro and select an accessible Linux rootfs directory");
     else pdn_events_system_problem("directory_unavailable", detail,
-        "Check PDN_ROOTFS_DIR or --rootfs; install the distro and select an accessible Linux rootfs directory", code);
+        "Check " PDN_ROOTFS_ENV " or --rootfs; install the distro and select an accessible Linux rootfs directory", code);
     return 2;
 }
 
@@ -131,14 +142,15 @@ static const char *nonempty(const char *name)
     return value && *value ? value : NULL;
 }
 
+#ifndef PDN_CHROOT_ONLY
 static int temp_error(const char *path, const char *source, int code)
 {
-    fprintf(stderr, "pdn: temporary directory unavailable: %s: %s (errno=%d)\n",
+    fprintf(stderr, PDN_MANAGER ": temporary directory unavailable: %s: %s (errno=%d)\n",
             path, strerror(code), code);
-    fprintf(stderr, "pdn: temporary directory selected by %s.\n", source);
+    fprintf(stderr, PDN_MANAGER ": temporary directory selected by %s.\n", source);
     if (code == ENOENT)
-        fputs("pdn: create this directory with mkdir -p before retrying.\n", stderr);
-    fputs("pdn: set PROOT_TMP_DIR to an existing writable directory with search permission.\n", stderr);
+        fputs(PDN_MANAGER ": create this directory with mkdir -p before retrying.\n", stderr);
+    fputs(PDN_MANAGER ": set PROOT_TMP_DIR to an existing writable directory with search permission.\n", stderr);
     const char *classification = directory_code(code, "directory_missing");
     char detail[1024];
     const char *advice = code == ENOENT ? "Create the selected temporary directory with mkdir -p, then retry" :
@@ -149,40 +161,51 @@ static int temp_error(const char *path, const char *source, int code)
     return 2;
 }
 
+#endif
 static int help(void)
 {
+#ifndef PDN_CHROOT_ONLY
     puts("pdn - proot-distro-nolib\n"
+#else
+    puts("chdn - chroot-distro-nolib (login and exec require root and a trusted rootfs)\n"
+#endif
          "Usage:\n"
 #ifdef PDN_WITH_INSTALL
-         "  pdn install oci --as NAME --archive PATH|-\n"
-         "  pdn install oci --as NAME --image REF [--mirror HOST|URL]\n"
-         "  pdn install custom --as NAME (--archive PATH|- | --url URL) [--sha256 HEX]\n"
-         "  pdn install DISTRO [--name INSTANCE] [--mirror NAME | --archive PATH]\n"
-         "  pdn mirrors [NAME] [--json]\n  pdn list --available [--json]\n"
-         "  pdn backup NAME FILE.tar.gz|-\n  pdn restore NAME FILE.tar.gz|-\n"
-         "  pdn clone SOURCE TARGET\n  pdn rename SOURCE TARGET\n"
-         "  pdn cache list [DISTRO] [--json]\n  pdn cache clear [DISTRO] --yes\n"
-         "  pdn recovery list [--json]\n  pdn recovery clear [ID] --yes\n"
+         "  " PDN_MANAGER " install oci --as NAME --archive PATH|-\n"
+         "  " PDN_MANAGER " install oci --as NAME --image REF [--mirror HOST|URL]\n"
+         "  " PDN_MANAGER " install custom --as NAME (--archive PATH|- | --url URL) [--sha256 HEX]\n"
+         "  " PDN_MANAGER " install DISTRO [--name INSTANCE] [--mirror NAME|auto | --archive PATH]\n"
+         "  " PDN_MANAGER " mirrors [NAME] [--json]\n  " PDN_MANAGER " list --available [--json]\n"
+         "  " PDN_MANAGER " backup NAME FILE.tar.gz|-\n  " PDN_MANAGER " restore NAME FILE.tar.gz|-\n"
+         "  " PDN_MANAGER " clone SOURCE TARGET\n  " PDN_MANAGER " rename SOURCE TARGET\n"
+         "  " PDN_MANAGER " cache list [DISTRO] [--json]\n  " PDN_MANAGER " cache clear [DISTRO] --yes\n"
+         "  " PDN_MANAGER " recovery list [--json]\n  " PDN_MANAGER " recovery clear [ID] --yes\n"
 #endif
-         "  pdn login NAME|--rootfs PATH [OPTIONS] [-- COMMAND ARG...]\n"
-         "  pdn exec NAME|--rootfs PATH [OPTIONS] -- COMMAND ARG...\n"
-         "  pdn config NAME|--rootfs PATH [--show | --clear | OPTIONS]\n"
+         "  " PDN_MANAGER " login NAME|--rootfs PATH [OPTIONS] [-- COMMAND ARG...]\n"
+         "  " PDN_MANAGER " exec NAME|--rootfs PATH [OPTIONS] -- COMMAND ARG...\n"
+         "  " PDN_MANAGER " config NAME|--rootfs PATH [--show | --clear | OPTIONS]\n"
          "  OPTIONS: --bind/-b HOST[:GUEST], --env/-e KEY=VALUE (repeatable),\n"
          "           --user/-u NAME|UID[:GID], --work-dir/-w /GUEST/PATH\n"
+#ifndef PDN_CHROOT_ONLY
          "           --deny-exec /PROGRAM, --exec-cwd /PROGRAM /DIRECTORY (repeatable)\n"
          "           --deny-command NAME, --command-cwd NAME /DIRECTORY (repeatable)\n"
+#else
+         "           --bind-ro HOST[:GUEST] (read-only kernel bind)\n"
+#endif
          "  Login/exec: --no-config bypasses saved defaults.\n"
          "  Config replaces all saved options; no options shows defaults as JSON.\n"
-         "  pdn list [--json] (alias: ls)\n"
-         "  pdn uninstall NAME [--yes | -y] (alias: remove)\n"
-         "  pdn version\n"
-         "  pdn proot [PROOT OPTIONS...]\n\n"
-         "Rootfs directory: PDN_ROOTFS_DIR or $HOME/.local/share/pdn/rootfs\n"
+         "  " PDN_MANAGER " list [--json] (alias: ls)\n"
+         "  " PDN_MANAGER " uninstall NAME [--yes | -y] (alias: remove)\n"
+         "  " PDN_MANAGER " version\n"
+#ifndef PDN_CHROOT_ONLY
+         "  " PDN_MANAGER " proot [PROOT OPTIONS...]\n\n"
+#endif
+         "Rootfs directory: " PDN_ROOTFS_ENV " or $HOME/" PDN_ROOTFS_DEFAULT "\n"
          "Names and commands ignore ASCII case; paths and guest arguments do not.\n"
          "Use -- /bin/sh -c 'COMMAND' for shell expressions.\n"
 #ifdef PDN_WITH_INSTALL
          "Built-ins: alpine, ubuntu, debian, arch (ARM64); --archive requires the pinned tar.gz.\n"
-         "Custom: tar, tar.gz or tar.xz via HTTP(S) or --archive (use - for stdin)."
+         "Custom: tar, tar.gz, tar.xz or tar.zst via HTTP(S) or --archive (use - for stdin)."
 #else
          "Rootfs must already be extracted."
 #endif
@@ -192,10 +215,10 @@ static int help(void)
 
 char *pdn_rootfs_base(void)
 {
-    const char *base = nonempty("PDN_ROOTFS_DIR");
+    const char *base = nonempty(PDN_ROOTFS_ENV);
     if (base) return strdup(base);
     base = nonempty("HOME");
-    return base ? join(base, ".local/share/pdn/rootfs") : NULL;
+    return base ? join(base, PDN_ROOTFS_DEFAULT) : NULL;
 }
 
 static int valid_name(const char *name)
@@ -234,7 +257,7 @@ static int parse_bind(const char *spec, char **binding)
     int saved = errno;
     free(host);
     if (!resolved) {
-        fprintf(stderr, "pdn: bind host unavailable: %s\n", spec);
+        fprintf(stderr, PDN_MANAGER ": bind host unavailable: %s\n", spec);
         char detail[1024];
         snprintf(detail, sizeof(detail), "%s: %s", spec, strerror(saved));
         if (saved == ENOENT) pdn_events_problem("bind_source_missing", detail, "Select an existing accessible bind source");
@@ -248,7 +271,7 @@ static int parse_bind(const char *spec, char **binding)
     if (stat(resolved, &st) < 0) {
         int saved = errno;
         free(resolved);
-        fprintf(stderr, "pdn: bind host must be a directory or regular file: %s\n", spec);
+        fprintf(stderr, PDN_MANAGER ": bind host must be a directory or regular file: %s\n", spec);
         char detail[1024];
         snprintf(detail, sizeof(detail), "%s: %s", spec, strerror(saved));
         if (saved == ENOENT) pdn_events_problem("bind_source_missing", detail, "Select an existing accessible bind source");
@@ -282,7 +305,7 @@ static int resolve_root(int argc, char *const argv[], char **root, int *command)
         requested = argv[2];
         if (!valid_name(requested)) return fail("invalid name", requested);
         base = pdn_rootfs_base();
-        if (!base) return coded_fail(nonempty("PDN_ROOTFS_DIR") || nonempty("HOME") ? "out_of_memory" : "invalid_argument", "set PDN_ROOTFS_DIR or HOME", requested);
+        if (!base) return coded_fail(nonempty(PDN_ROOTFS_ENV) || nonempty("HOME") ? "out_of_memory" : "invalid_argument", "set " PDN_ROOTFS_ENV " or HOME", requested);
         dir = opendir(base);
         if (!dir) {
             int saved = errno;
@@ -330,20 +353,32 @@ static int resolve_root(int argc, char *const argv[], char **root, int *command)
 int pdn_login(int argc, char *const argv[])
 {
     char *root = NULL, *temp = NULL;
+#ifndef PDN_CHROOT_ONLY
     const char *tmp;
+    int n = 0, shell_override = 0;
+#endif
     char **args = NULL;
-    int command = 0, n = 0, result, rootfd = -1, i;
+    int command = 0, result, rootfd = -1, i;
     int require_command = equal(argv[1], "exec"), config = equal(argv[1], "config");
-    int no_config = 0, action = 0, option_count = 0, shell_override = 0;
+    int no_config = 0, action = 0, option_count = 0;
     PdnOptions options = {0}, cli = {0};
     PdnIdentity identity = {0};
     if (argc == 3 && (equal(argv[2], "--help") || equal(argv[2], "-h"))) return help();
+#ifndef PDN_CHROOT_ONLY
     pdn_exec_rule_count = 0;
+#else
+    if (!config && geteuid() != 0) {
+        fprintf(stderr, "chdn: root required. Use su -c 'chdn %s NAME ...'\n", argv[1]);
+        pdn_events_problem("root_required", "chdn login and exec require root", "Use su -c 'chdn ...'");
+        return 2;
+    }
+#endif
     result = resolve_root(argc, argv, &root, &command);
     if (result) goto done;
     while (command < argc && strcmp(argv[command], "--") != 0) {
         const char *option = argv[command++];
         char kind = 0, *binding = NULL;
+#ifndef PDN_CHROOT_ONLY
         if (!config && (equal(option, "--deny-exec") || equal(option, "--exec-cwd") ||
                         equal(option, "--deny-command") || equal(option, "--command-cwd"))) {
             int named = equal(option, "--deny-command") || equal(option, "--command-cwd");
@@ -359,7 +394,11 @@ int pdn_login(int argc, char *const argv[])
             pdn_exec_rules[pdn_exec_rule_count++].cwd = values == 2 ? argv[command++] : NULL;
             continue;
         }
+#endif
         if (equal(option, "--bind") || equal(option, "-b")) kind = 'b';
+#ifdef PDN_CHROOT_ONLY
+        else if (equal(option, "--bind-ro")) kind = 'r';
+#endif
         else if (equal(option, "--env") || equal(option, "-e")) kind = 'e';
         else if (equal(option, "--user") || equal(option, "-u")) kind = 'u';
         else if (equal(option, "--work-dir") || equal(option, "-w")) kind = 'w';
@@ -373,7 +412,7 @@ int pdn_login(int argc, char *const argv[])
             result = fail("missing value or incompatible config action", option);
             goto done;
         }
-        if (kind == 'b') {
+        if (kind == 'b' || kind == 'r') {
             result = parse_bind(argv[command++], &binding);
             if (!result) result = pdn_option_add(&cli, kind, binding);
             free(binding);
@@ -400,7 +439,7 @@ int pdn_login(int argc, char *const argv[])
         if (saved == EWOULDBLOCK || saved == EAGAIN)
             result = coded_fail("operation_busy", "rootfs unavailable or locked by another operation", root);
         else {
-            fprintf(stderr, "pdn: rootfs unavailable or locked by another operation: %s\n", root);
+            fprintf(stderr, PDN_MANAGER ": rootfs unavailable or locked by another operation: %s\n", root);
             pdn_events_system_problem("lock_failed", "Cannot lock the selected rootfs",
                 "Check filesystem locking support and permissions; inspect stderr", saved);
             result = 2;
@@ -413,7 +452,7 @@ int pdn_login(int argc, char *const argv[])
         if (result) goto done;
     }
     if (config && action == 1) { pdn_options_show(&options); result = 0; goto done; }
-    for (i = 0; i < cli.bind_count; i++) if ((result = pdn_option_add(&options, 'b', cli.binds[i]))) goto done;
+    for (i = 0; i < cli.bind_count; i++) if ((result = pdn_option_add(&options, cli.bind_kind[i], cli.binds[i]))) goto done;
     for (i = 0; i < cli.env_count; i++) if ((result = pdn_option_add(&options, 'e', cli.env[i]))) goto done;
     if (cli.user && (result = pdn_option_add(&options, 'u', cli.user))) goto done;
     if (cli.workdir && (result = pdn_option_add(&options, 'w', cli.workdir))) goto done;
@@ -426,6 +465,7 @@ int pdn_login(int argc, char *const argv[])
         free(options.binds[i]);
         options.binds[i] = binding;
     }
+#ifndef PDN_CHROOT_ONLY
     tmp = nonempty("PROOT_TMP_DIR");
     const char *temp_source = "PROOT_TMP_DIR";
     if (!tmp) { tmp = nonempty("TMPDIR"); temp_source = "TMPDIR"; }
@@ -491,8 +531,13 @@ int pdn_login(int argc, char *const argv[])
     for (; command < argc; command++) args[n++] = argv[command];
     pdn_events_stage("starting");
     result = proot_main(n, args);
+#else
+    result = pdn_chroot(root, rootfd, &options, &identity, argv + command);
+#endif
 done:
+#ifndef PDN_CHROOT_ONLY
     pdn_exec_rule_count = 0;
+#endif
     if (rootfd >= 0) close(rootfd);
     pdn_options_free(&options);
     pdn_options_free(&cli);
@@ -509,7 +554,7 @@ static int list(int json)
     int count, emitted = 0, result = 0;
     size_t size = 0;
     FILE *output = stdout;
-    if (!base) return coded_fail(nonempty("PDN_ROOTFS_DIR") || nonempty("HOME") ? "out_of_memory" : "invalid_argument", "set PDN_ROOTFS_DIR or HOME", "list");
+    if (!base) return coded_fail(nonempty(PDN_ROOTFS_ENV) || nonempty("HOME") ? "out_of_memory" : "invalid_argument", "set " PDN_ROOTFS_ENV " or HOME", "list");
     count = scandir(base, &entries, NULL, alphasort);
     if (count < 0) {
         int saved = errno;
@@ -532,7 +577,7 @@ static int list(int json)
                 int status = pdn_instance_read(rootfd, &instance), saved = errno;
                 close(rootfd);
                 if (status < 0 || (status > 0 && strcmp(instance.name, entries[i]->d_name))) {
-                    fprintf(stderr, "pdn: invalid instance metadata for %s: %s\n", entries[i]->d_name, strerror(status < 0 ? saved : EINVAL));
+                    fprintf(stderr, PDN_MANAGER ": invalid instance metadata for %s: %s\n", entries[i]->d_name, strerror(status < 0 ? saved : EINVAL));
                     pdn_events_system_problem("instance_metadata_invalid", "Cannot read valid instance metadata", "Inspect .pdn-instance or restore a valid backup; plain list and explicit rootfs execution remain available", status < 0 ? saved : EINVAL);
                     result = 2; free(path); break;
                 }
@@ -564,8 +609,12 @@ done:
 
 static int dispatch(int argc, char *const argv[])
 {
+#ifndef PDN_CHROOT_ONLY
     const char *name = strrchr(argv[0], '/');
     int named_pdn = equal(name ? name + 1 : argv[0], "pdn");
+#else
+    int named_pdn = 1;
+#endif
     if (argc > 1) {
 #ifdef PDN_WITH_INSTALL
         if (equal(argv[1], "backup") || equal(argv[1], "restore")) {
@@ -683,15 +732,26 @@ static int dispatch(int argc, char *const argv[])
             return list(json);
         }
         if (equal(argv[1], "help")) return help();
+#ifndef PDN_CHROOT_ONLY
         if (equal(argv[1], "version")) {
             char *version_args[] = {argv[0], "--version", NULL};
             return proot_main(2, version_args);
         }
         if (equal(argv[1], "proot")) return proot_main(argc - 1, argv + 1);
+#else
+        if (equal(argv[1], "version") || equal(argv[1], "--version") || equal(argv[1], "-V")) {
+            puts("chroot-distro-nolib " PDN_VERSION);
+            return 0;
+        }
+#endif
         if (named_pdn && (equal(argv[1], "--help") || equal(argv[1], "-h"))) return help();
         if (named_pdn && argv[1][0] != '-') return fail("unknown command", argv[1]);
     } else if (named_pdn) return help();
+#ifndef PDN_CHROOT_ONLY
     return proot_main(argc, argv);
+#else
+    return fail("unknown option", argv[1]);
+#endif
 }
 
 int main(int argc, char *const argv[])

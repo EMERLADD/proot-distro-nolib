@@ -184,7 +184,7 @@ int main(int argc, char **argv) {{
             runtime = subprocess.check_output([compiler, "-print-resource-dir"], text=True).strip()
             flags += [f"{runtime}/lib/linux/libclang_rt.profile-aarch64-android.a"]
         subprocess.run([compiler, *flags, str(source), str(PROJECT / "src/proot/src/cli/pdn_events.c"), str(PROJECT / "src/proot/src/cli/pdn_instance.c"), str(PROJECT / "src/proot/src/cli/pdn_recovery.c"), str(PROJECT / "src/proot/src/cli/pdn_oci.c"), f"-I{DEPS / 'include'}", f"-L{DEPS / 'lib'}",
-                        "-lcurl", "-larchive", "-llzma", "-lmbedtls", "-lmbedx509", "-lmbedcrypto", "-lz",
+                        "-lcurl", "-larchive", "-llzma", "-lzstd", "-lmbedtls", "-lmbedx509", "-lmbedcrypto", "-lz",
                         "-o", str(cls.harness)], check=True)
         if os.environ.get("PDN_COVERAGE"):
             import shutil
@@ -197,6 +197,7 @@ int main(int argc, char **argv) {{
                         "-lmbedcrypto", "-o", str(certgen)], check=True)
         subprocess.run([str(certgen), str(key), str(cls.cert)], check=True)
         payload = cls.archive.read_bytes()
+        cls.heads = []
         cls.requests = []
         cls.range_requests = []
         cls.user_agents = []
@@ -225,6 +226,20 @@ int main(int argc, char **argv) {{
                             if not data:
                                 return
                             (upstream if source is self.connection else self.connection).sendall(data)
+
+            def do_HEAD(self):
+                cls.heads.append(self.path)
+                if self.path == "/late":
+                    time.sleep(1)
+                if self.path == "/stall":
+                    time.sleep(6)
+                    return
+                try:
+                    self.send_response({"/missing": 404, "/no-head": 405,
+                                        "/partial": 206}.get(self.path, 200))
+                    self.end_headers()
+                except OSError:
+                    pass  # Losing probes are closed immediately.
 
             def do_GET(self):
                 cls.requests.append(self.path)
@@ -319,6 +334,7 @@ int main(int argc, char **argv) {{
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
         self.roots = self.base / "new roots" / "linux"
+        self.heads.clear()
         self.requests.clear()
         self.range_requests.clear()
         self.user_agents.clear()
@@ -600,21 +616,53 @@ int main(int argc, char **argv) {{
                 self.env["PDN_ROOTFS_DIR"] = str(self.base / endpoint[1:])
                 result = self.run_harness()
                 self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.heads, [])
                 self.assertIn("Mirror tuna failed", result.stderr)
                 root = Path(self.env["PDN_ROOTFS_DIR"]) / "alpine"
                 self.assertIn("mirrors.ustc.edu.cn", (root / "etc/apk/repositories").read_text())
                 self.assertEqual((root / "bin/tool").read_bytes(), b"guest\n")
 
+    def test_auto_prefers_first_successful_head(self):
+        self.env.update(TEST_URL=self.url + "/late", TEST_URL_2=self.url + "/partial")
+        result = self.run_harness("mirror", "AUTO")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.requests, ["/partial"])
+        self.assertIn("mirrors.ustc.edu.cn", (self.roots / "alpine/etc/apk/repositories").read_text())
+
+    def test_auto_retries_in_catalogue_order_after_bad_digest(self):
+        self.env.update(TEST_URL=self.url + "/no-head", TEST_URL_2=self.url + "/corrupt")
+        result = self.run_harness("mirror", "auto")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.requests, ["/corrupt", "/no-head"])
+
+    def test_auto_falls_back_without_successful_head(self):
+        self.env.update(TEST_URL=self.url + "/missing", TEST_URL_2=self.url + "/no-head")
+        result = self.run_harness("mirror", "auto")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertCountEqual(self.heads, ["/missing", "/no-head"])
+        self.assertEqual(self.requests, ["/missing", "/no-head"])
+
+    def test_auto_stalled_heads_share_timeout(self):
+        self.env.update(TEST_URL=self.url + "/stall", TEST_URL_2=self.url + "/stall")
+        start = time.monotonic()
+        result = self.run_harness("mirror", "auto")
+        self.assertLess(time.monotonic() - start, 4.5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.heads, ["/stall", "/stall"])
+        self.assertEqual(self.requests, ["/stall"])
+
     def test_manual_mirror(self):
         self.env["TEST_URL_2"] = self.url + "/archive"
         result = self.run_harness("mirror", "USTC")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.heads, [])
         self.assertNotIn("Trying mirror: tuna", result.stdout)
         self.assertEqual(self.requests, ["/archive"])
         self.env["PDN_ROOTFS_DIR"] = str(self.base / "failed")
         self.env["TEST_URL_2"] = self.url + "/missing"
         result = self.run_harness("mirror", "ustc")
         self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.heads, [])
         self.assertNotIn("Trying mirror: tuna", result.stdout)
         self.assertNotEqual(self.run_harness("mirror", "unknown").returncode, 0)
 

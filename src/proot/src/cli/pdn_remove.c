@@ -12,7 +12,6 @@
 
 #include "cli/pdn_events.h"
 
-char *pdn_rootfs_base(void);
 
 static int same_entry(int parent, const char *name, const struct stat *opened)
 {
@@ -72,9 +71,9 @@ int pdn_remove(const char *requested, int yes)
     const char *message = NULL, *code = "uninstall_failed";
     int saved = 0, removed = 0;
     if (!base) {
-        code = (getenv("PDN_ROOTFS_DIR") && *getenv("PDN_ROOTFS_DIR")) ||
+        code = (getenv(PDN_ROOTFS_ENV) && *getenv(PDN_ROOTFS_ENV)) ||
             (getenv("HOME") && *getenv("HOME")) ? "out_of_memory" : "invalid_argument";
-        message = "set PDN_ROOTFS_DIR or HOME"; goto done;
+        message = "set " PDN_ROOTFS_ENV " or HOME"; goto done;
     }
     resolved = realpath(base, NULL);
     if (!resolved) goto system_error;

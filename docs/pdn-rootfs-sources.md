@@ -30,7 +30,7 @@ pins the arm64v8 build at commit `cf1f4a45447842b45e9952e0f018ae734a7341c7`
 (20261005, debuerreotype 0.17), with the `trixie/slim/oci/blobs/rootfs.tar.gz`
 artifact. Its size and SHA256 matched the layer descriptor in the
 [pinned OCI manifest](https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/cf1f4a45447842b45e9952e0f018ae734a7341c7/trixie/slim/oci/blobs/image-manifest.json).
-Only the rootfs gzip layer is needed; this is not a general OCI client.
+The built-in Debian installer downloads only the rootfs gzip layer.
 The current downloader uses one official route to the immutable upstream
 commit. No verified independent domestic mirror of this artifact is configured.
 
@@ -49,7 +49,19 @@ includes kernel/firmware packages and expands to roughly 2 GiB.
 ## Alpine and updates
 
 Alpine retains the [official minirootfs](https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/)
-and five-source configuration from v0.3.1. Source order is fixed, not a speed test.
+and five-source configuration from v0.3.1. The default fallback order is fixed.
+
+## Choosing a mirror
+
+For a built-in distro, a named mirror limits downloads to that source.
+With `pdn install alpine --mirror auto`, PDN sends parallel HTTPS HEAD
+requests to the catalogue URLs and tries the first HTTP 200 or 206 response
+first. The probes share a 2.5 second budget, though synchronous DNS can
+delay completion. HEAD latency does not predict download throughput.
+If no probe succeeds, PDN uses the default order. If the preferred source
+fails download or verification, PDN tries the remaining sources in their
+original order. Single-source installs skip probing. The Android SDK accepts
+`install("alpine", mirror = "auto")`. OCI mirrors still specify a registry.
 
 
 Retired upstream archives require a PDN update; the installer never silently accepts a new checksum. Software inside downloaded distributions remains governed by its upstream licenses.

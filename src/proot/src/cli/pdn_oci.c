@@ -329,6 +329,7 @@ static int unpack(struct pdn_oci_root *root, const char *path, enum pass pass)
     archive_read_support_filter_none(input);
     archive_read_support_filter_gzip(input);
     archive_read_support_filter_xz(input);
+    archive_read_support_filter_zstd(input);
     archive_read_support_format_tar(input);
     int result = -1, status;
     struct archive_entry *entry;
@@ -358,7 +359,7 @@ static int unpack(struct pdn_oci_root *root, const char *path, enum pass pass)
     result = 0;
     goto done;
 corrupt:
-    fail("invalid image tar archive (expected tar, gzip or xz)");
+    fail("invalid image tar archive (expected tar, gzip, xz or zstd)");
 done:
     archive_read_free(input);
     return result;
@@ -372,7 +373,6 @@ int pdn_oci_extract_layer(struct pdn_oci_root *root, const char *path)
     ssize_t n = read(fd, magic, sizeof(magic));
     close(fd);
     if (n != 4) return fail("invalid image layer");
-    if (!memcmp(magic, "\x28\xb5\x2f\xfd", 4)) return fail("zstd layers are unsupported");
     pdn_events_stage("extracting");
     /* Markers apply only to lower layers, regardless of tar entry order.
      * Charge the shared budget once, validating both passes independently. */
@@ -420,7 +420,6 @@ static int validate_layers(struct node *nodes, struct node *list)
     for (unsigned i = list - nodes + 1; i < list->next; i = nodes[i].next) {
         struct node *media = field(nodes, i, "mediaType");
         if (media && !media->text) return fail("invalid layer mediaType");
-        if (media && strstr(media->text, "zstd")) return fail("zstd layers are unsupported");
         if (!blob_digest(nodes, i)) return fail("invalid OCI layer SHA256 digest");
     }
     return 0;
@@ -522,6 +521,8 @@ int pdn_oci_import(const char *archive, volatile sig_atomic_t *cancelled)
 struct registry {
     char prefix[4096], ref[129];
     char *authorization;
+    const char *username, *password;
+    int direct_token, basic;
     volatile sig_atomic_t *cancelled;
     int plain_http;
 };
@@ -598,6 +599,7 @@ struct response {
     char *data, *challenge;
     size_t used, limit;
     long status;
+    int basic_challenge;
 };
 
 static size_t registry_header(char *line, size_t size, size_t count, void *arg)
@@ -607,12 +609,15 @@ static size_t registry_header(char *line, size_t size, size_t count, void *arg)
     if (n >= 5 && !strncasecmp(line, "HTTP/", 5)) {
         free(out->challenge);
         out->challenge = NULL;
+        out->basic_challenge = 0;
         char *space = memchr(line, ' ', n);
         out->status = space && line + n - space >= 4 ?
             (space[1]-'0')*100 + (space[2]-'0')*10 + space[3]-'0' : 0;
     } else if (n > 17 && !strncasecmp(line, "WWW-Authenticate:", 17)) {
         char *p = line + 17;
         while (p < line + n && isspace((unsigned char)*p)) p++;
+        if (line + n - p > 5 && !strncasecmp(p, "Basic", 5) && isspace((unsigned char)p[5]))
+            out->basic_challenge = 1;
         if (line + n - p > 6 && !strncasecmp(p, "Bearer", 6) && isspace((unsigned char)p[6])) {
             free(out->challenge);
             out->challenge = strndup(p + 6, line + n - p - 6);
@@ -668,6 +673,11 @@ static long http_get(struct response *out, const char *url, int token_request)
     SET(REDIR_PROTOCOLS_STR, protocols);
     SET(DISALLOW_USERNAME_IN_URL, 1L);
     SET(HTTPHEADER, headers);
+    if (token_request ? r->username != NULL : r->basic) {
+        SET(HTTPAUTH, (long)CURLAUTH_BASIC);
+        SET(USERNAME, r->username);
+        SET(PASSWORD, r->password);
+    }
     /* Keep libcurl's default same-origin restriction on Authorization. */
     SET(FOLLOWLOCATION, 1L);
     SET(MAXREDIRS, 5L);
@@ -693,6 +703,15 @@ done:
     curl_easy_cleanup(curl);
     curl_slist_free_all(headers);
     return status;
+}
+
+static char *bearer_header(const char *value)
+{
+    char *header = NULL;
+    if (!value || !*value) return NULL;
+    for (const unsigned char *p = (const unsigned char *)value; *p; p++)
+        if (*p <= 32 || *p >= 127) return NULL;
+    return asprintf(&header, "Authorization: Bearer %s", value) < 0 ? NULL : header;
 }
 
 static int authenticate(struct registry *r, char *params)
@@ -724,6 +743,13 @@ static int authenticate(struct registry *r, char *params)
     if (!realm || strchr(realm, '#') ||
         (strncasecmp(realm, "https://", 8) && strncasecmp(realm, "http://", 7))) return -1;
 
+    /* Only an explicit HTTP mirror may use its own cleartext token service.
+     * Compare through the authority, including the port and trailing slash. */
+    if (r->username && strncasecmp(realm, "https://", 8)) {
+        if (!r->plain_http || strncasecmp(realm, r->prefix, 8 + strcspn(r->prefix + 7, "/")))
+            return -1;
+    }
+
     char *s = service ? curl_easy_escape(NULL, service, 0) : NULL;
     char *q = scope ? curl_easy_escape(NULL, scope, 0) : NULL;
     char *url = NULL, *auth = NULL;
@@ -737,10 +763,7 @@ static int authenticate(struct registry *r, char *params)
     if (http_get(&token, url, 1) != 200 || !(nodes = parse_json(token.data, token.used))) goto done;
     const char *value = string_field(nodes, 0, "token");
     if (!value || !*value) value = string_field(nodes, 0, "access_token");
-    if (!value || !*value) goto done;
-    for (const unsigned char *p = (const unsigned char *)value; *p; p++)
-        if (*p <= 32 || *p >= 127) goto done;
-    if (asprintf(&auth, "Authorization: Bearer %s", value) < 0) auth = NULL;
+    auth = bearer_header(value);
 done:
     curl_free(s);
     curl_free(q);
@@ -750,6 +773,7 @@ done:
     free(token.challenge);
     free(r->authorization);
     r->authorization = auth;
+    r->basic = 0;
     return auth ? 0 : -1;
 }
 
@@ -758,8 +782,17 @@ static int registry_get(struct response *out, const char *ref)
     char url[4352];
     snprintf(url, sizeof(url), "%s/%s/%s", out->registry->prefix, out->file ? "blobs" : "manifests", ref);
     long status = http_get(out, url, 0);
-    if (status == 401 && out->challenge && !authenticate(out->registry, out->challenge))
-        status = http_get(out, url, 0);
+    struct registry *r = out->registry;
+    if (status == 401 && !r->direct_token) {
+        if (out->challenge) {
+            if (!authenticate(r, out->challenge)) status = http_get(out, url, 0);
+        } else if (out->basic_challenge && r->username && !r->basic) {
+            free(r->authorization);
+            r->authorization = NULL;
+            r->basic = 1;
+            status = http_get(out, url, 0);
+        }
+    }
     free(out->challenge);
     out->challenge = NULL;
     if (status == 200) return 0;
@@ -809,9 +842,29 @@ int pdn_oci_pull(const char *image, const char *mirror, char digest[65], volatil
                            "Use --image [registry/]repo[:tag] and optionally --mirror HOST|URL");
         return fail("invalid OCI image reference or mirror");
     }
+    const char *token = getenv("PDN_OCI_TOKEN");
+    const char *user = getenv("PDN_OCI_USERNAME"), *password = getenv("PDN_OCI_PASSWORD");
+    if (token && *token) {
+        r.direct_token = 1;
+        r.authorization = bearer_header(token);
+        if (!r.authorization) {
+            pdn_events_problem("invalid_argument", "Invalid OCI token", "Check PDN_OCI_TOKEN");
+            return fail("invalid OCI token");
+        }
+    } else if (user && *user && password && *password) {
+        if (strchr(user, ':')) {
+            pdn_events_problem("invalid_argument", "Invalid OCI username", "Check PDN_OCI_USERNAME");
+            return fail("invalid OCI username");
+        }
+        r.username = user;
+        r.password = password;
+    }
     struct response manifest = {.registry = &r, .limit = JSON_LIMIT};
     manifest.data = malloc(manifest.limit);
-    if (!manifest.data) return fail("cannot allocate manifest buffer");
+    if (!manifest.data) {
+        free(r.authorization);
+        return fail("cannot allocate manifest buffer");
+    }
     int result = -1;
     pdn_events_stage("downloading");
     for (unsigned depth = 0; depth <= 2; depth++) {
