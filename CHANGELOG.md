@@ -2,6 +2,14 @@
 
 简体中文 | [English](CHANGELOG.en.md) · [返回 README](README.md)
 
+## v1.3.0 — 2026-12-21
+
+- 新增独立 Android SDK `android/chdn-engine`（`io.github.emerladd:chdn-engine`，包名 `id.or.oo.chdn.engine`）。无需 PRoot 或 talloc，`libchdnptyjni.so` 可与 PDN 的 JNI 库共存。通过 `CHDN_EVENT_OWNER_UID` 将 root 进程生成的事件文件交给应用 UID。
+- 用 `chdn restore <name> <archive|-> --from-pdn`、`ChdnRuntime.migrateFromPdn*` 或 `ChdnDocuments.migrateFromPdn` 显式从 PRoot 迁移到 chroot，将指向 `.l2s.*` 和 `.proot.l2s.*` 的符号链接还原为硬链接。
+- `chdn` 自动通过 `su` 提权，保留 `CHDN_ROOTFS_DIR`、TTY 和标准输入管道，并防止递归提权。设置 `CHDN_NO_AUTO_SU=1` 可关闭自动提权。
+- 默认在 `/dev` 挂载最小化的 tmpfs，隐藏 `/dev/block`，只读挂载 `/sys`，并削减 Linux 权能以阻止通过 `chroot` 或 `mount` 逃逸。可用 `--danger` 或 `ChdnConfiguration.withDanger(true)` 关闭这些限制。
+- CI 和发布流程现打包 `chdn-engine-1.3.0.aar`，同步更新中英文 README 和 CHDN 指南。
+
 ## v1.2.0 — 2026-12-21
 
 新增独立的 **`chdn`（`chroot-distro-nolib`）**，供 root 用户运行 Linux，无需 PRoot 或 talloc。`CHDN_ROOTFS_DIR` 默认与 PDN 分开。使用 `unshare(CLONE_NEWNS)` 和 `MS_REC | MS_PRIVATE` 隔离挂载，命名空间销毁时自动清理。内核强制执行 `--bind-ro` 只读限制。切换到非零 UID 时加入 Android 网络组 `AID_INET`（3003）和 `AID_NET_RAW`（3004）。详见[中文指南](CHDN.md)和[英文指南](CHDN.en.md)。

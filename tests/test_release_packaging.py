@@ -70,6 +70,51 @@ class ReleasePackagingTest(unittest.TestCase):
                              {name for name in self.entries if name.startswith('jni/')} |
                              packager.PDN_LIBRARIES)
 
+    def package_both(self, changes=None):
+        self.write_aar()
+        rules = Path(__file__).resolve().parents[1] / 'android/chdn-engine/consumer-rules.pro'
+        entries = {
+            'classes.jar': b'classes', 'AndroidManifest.xml': b'manifest',
+            'jni/arm64-v8a/libchdn.so': (self.output / 'chdn').read_bytes(),
+            'jni/arm64-v8a/libchdnptyjni.so': b'\x7fELFpty',
+            'proguard.txt': rules.read_bytes(),
+        }
+        entries.update(changes or {})
+        chdn = self.root / 'chdn.aar'
+        with zipfile.ZipFile(chdn, 'w') as archive:
+            for name, data in entries.items():
+                if data is not None:
+                    archive.writestr(name, data)
+        packager.package(self.aar, self.root, chdn)
+
+    def test_chdn_release_preserves_sdk_and_checksums(self):
+        self.package_both()
+        target = self.output / 'chdn-engine-0.6.2.aar'
+        self.assertEqual(target.read_bytes(), (self.root / 'chdn.aar').read_bytes())
+        sums = (self.output / 'SHA256SUMS').read_text().splitlines()
+        self.assertEqual(len(sums), 10)
+        for aar in self.output.glob('*.aar'):
+            self.assertIn(f'{hashlib.sha256(aar.read_bytes()).hexdigest()}  {aar.name}', sums)
+
+    def test_chdn_rejects_extra_and_missing_libraries(self):
+        for name in (*packager.PDN_LIBRARIES, 'jni/x86/libchdn.so', 'assets/libpdn.so'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'membership mismatch'):
+                self.package_both({name: b'extra'})
+        for name in ('jni/arm64-v8a/libchdn.so', 'jni/arm64-v8a/libchdnptyjni.so'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'membership mismatch'):
+                self.package_both({name: None})
+
+    def test_chdn_rejects_invalid_binaries(self):
+        with self.assertRaisesRegex(ValueError, 'release mismatch'):
+            self.package_both({'jni/arm64-v8a/libchdn.so': b'wrong version'})
+        with self.assertRaisesRegex(ValueError, 'Invalid PTY'):
+            self.package_both({'jni/arm64-v8a/libchdnptyjni.so': b'invalid'})
+
+    def test_chdn_requires_active_native_keep_rule(self):
+        for rules in (None, b'# id.or.oo.chdn.engine.ChdnPtyNative', b'-keep class other.Name'):
+            with self.subTest(rules=rules), self.assertRaisesRegex(ValueError, 'keep rule'):
+                self.package_both({'proguard.txt': rules})
+
     def test_rejects_duplicate_archive_entries(self):
         self.write_aar()
         with zipfile.ZipFile(self.aar, 'a') as archive:

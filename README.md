@@ -2,19 +2,51 @@
 
 简体中文 | [English](README.en.md)
 
-**[已获取 root 权限？使用 chdn 通过内核 chroot 运行 Linux →](CHDN.md)**
+**[已获取 root 权限？使用 chdn 或 chdn-engine SDK 运行 Linux →](CHDN.md)**
 
-**ARM64 Android**。当前版本见 [GitHub Releases](https://github.com/EMERLADD/proot-distro-nolib/releases)，功能更新见 [CHANGELOG](CHANGELOG.md)。
+**在 ARM64 Android 上跑 Linux，无需 Termux。** 用单文件 `pdn` 打开 Shell，或把 `pdn-engine` 嵌入 App。已 Root 设备还可选用原生 chroot。
 
-面向 ARM64 Android 的免 root Linux 发行版管理器与可嵌入 SDK。无需 Termux，即可运行 Debian、Ubuntu、Alpine 和 Arch。
-
-[![Maven Central](https://img.shields.io/badge/Maven_Central-1.2.0-0969da)](https://central.sonatype.com/artifact/io.github.emerladd/pdn-engine/1.2.0)
+[![Maven Central](https://img.shields.io/badge/Maven_Central-1.3.0-0969da)](https://central.sonatype.com/artifact/io.github.emerladd/pdn-engine/1.3.0)
 
 ## 快速开始
 
 [![调试 Android](https://img.shields.io/badge/%E8%B0%83%E8%AF%95%20Android-6f42c1?style=for-the-badge)](docs/pdn-shizuku-android-shell.md)
 [![集成到我的 App](https://img.shields.io/badge/%E9%9B%86%E6%88%90%E5%88%B0%E6%88%91%E7%9A%84%20App-0969da?style=for-the-badge)](docs/android-embedding.md)
 [![在 Shell 中使用](https://img.shields.io/badge/%E5%9C%A8%20Shell%20%E4%B8%AD%E4%BD%BF%E7%94%A8-238636?style=for-the-badge)](docs/pdn-shell.md)
+
+## 能拿来做什么？
+
+| 场景 | 试试看 |
+| --- | --- |
+| **AI 助手的代码沙箱** | 在本地编程 App 嵌入 `pdn-engine`，挂载 `/workspace`，用 Python、Node.js 和 Git 构建、测试项目，实时回传任务事件和 PTY 输出。 |
+| **手机上的 Docker 镜像运行器** | 无需 Docker 守护进程。一条 `pdn install oci` 从 Docker Hub、GHCR 或已配置凭据的私有仓库拉取 ARM64 镜像，也可离线导入 `docker save` 包。 |
+| **文件管理器里的随身 Linux** | 把约 2 MB 的 `pdn` 放进 MT 管理器终端或 ADB shell，安装 Debian、Ubuntu、Alpine 或 Arch，随身用上桌面级命令行工具。 |
+| **移动 IDE 与自动化终端** | 通过 Maven 引入 `pdn-engine` 或 `chdn-engine`（未发布的版本用本地 AAR），直接接入安装、自动选源、备份恢复和 PTY，无需交叉编译。 |
+| **Linux 脚本调试 Android** | 从 Shizuku（`rish`）或 ADB shell 启动，配置系统挂载后，用 Python 或 Shell 调用 `cmd`、`settings`、`getprop`。 |
+| **Root 设备上的 Linux 工作站** | `chdn` / `chdn-engine` 通过 `su` 自动提权，以内核 `chroot` 运行工具，省去 PRoot 跟踪开销。用 `--bind-ro` 只读挂载项目。 |
+
+### 30 秒上手 CLI 速览
+
+[部署 pdn](docs/pdn-shell.md) 后，先让 Alpine 自动选源，再把 Python 镜像装成独立实例 `py` 并登录。
+
+```sh
+pdn install alpine --mirror auto
+pdn install oci --as py --image docker.io/library/python:3.12-alpine
+pdn login py
+```
+
+### PDN vs CHDN 怎么选？
+
+| CLI / SDK | 权限与运行方式 | 适合 |
+| --- | --- | --- |
+| `pdn` / `pdn-engine` | 免 Root，PRoot 模拟 root | 普通 App 和 Android shell |
+| `chdn` / `chdn-engine` | 真实 Root，内核 chroot | 已 Root 设备上的可信任务 |
+
+退出 PDN 实例后，可用一条管道[迁移到 CHDN](CHDN.md#4-存储与迁移)，保留原实例。
+
+```sh
+pdn backup alpine - | chdn restore alpine - --from-pdn
+```
 
 ## 目录
 
@@ -33,27 +65,13 @@ GitHub 安卓 App 的页内目录跳转可能不可用；可通过上方按钮�
 
 ## 0. 这是什么？
 
-**PDN 是基于 [pr](https://github.com/oonid/pr)、面向 ARM64 Android 的免 root Linux 发行版管理器与可嵌入 SDK。** 它把 PRoot 引擎、下载、校验、解压和发行版管理整合进一个 ARM64 Android 程序，让 Android 设备运行 Linux 环境，无需额外安装 Termux，也不需要宿主提供 Bash、Python、curl 或 tar。
+PDN 把 PRoot、下载、校验、解压和实例管理打包进一个程序。宿主无需提供 Bash、Python、curl 或 tar。
 
 <p align="center">
   <img src="docs/images/mt-ubuntu-highlighted.png" alt="MT 管理器内置终端通过 PDN 进入 Ubuntu，黄色框标出 MT 私有目录" width="420">
 </p>
 
-**实机演示：从 MT 管理器进入 Ubuntu。** 图中使用 MT 管理器内置终端模拟器，宿主是普通 App 权限下的 Android Shell；黄色框标出了 MT 私有目录 `/data/user/0/bin.mt.plus/files/term/home`。执行 `pdn login Ubuntu` 后进入 Ubuntu 24.04 LTS（ARM64）。Linux 中的 `root` 是 PRoot 模拟身份，不代表 Android 已取得 root；这条运行路径不需要 Termux 或 Shizuku。截图保留当时的版本号，见[未经标注的原图](docs/images/mt-ubuntu-original.jpg)。
-
-- **直接管理 Linux**：安装、登录、执行命令、挂载项目目录、保存配置、备份恢复和卸载。
-- **可供其他 APK 调用**：提供 AAR 和直接打包 `.so` 两种接入方式，适合工作区、AI 前端或其他需要 Linux 执行能力的 App。
-- **可接入 GUI 和终端**：Java/Kotlin API 提供结构化事件、错误建议、异步任务和独立 PTY 终端会话，界面由宿主绘制。
-- **路径由宿主决定**：程序、数据、缓存和项目目录由参数或宿主提供，不绑定 MT 管理器、Termux 或固定 App 包名。
-- **条件允许时可调试 Android**：从 Shizuku/rish 或 ADB shell 启动 PDN 后，Linux 内可调用具有继承权限的 Android 调试命令，例如 `cmd`、`settings`、`getprop`。
-
-以上主要链路已经通过 **MT 管理器、AAR 构建的独立 APK、直接打包 `.so` 的独立 APK** 验证；功能结果见[验证情况](#4-已验证的使用场景)。Android 调试路径验证的是 ADB shell 级权限下的系统命令，不是 Android 真 root，也不代表已验证 Linux 内独立 adb 客户端的全部功能。
-
-| 接入方式 | 适用情况 |
-| --- | --- |
-| 原始 ELF（`pdn`） | 终端工具、Shell 环境、MT 管理器 |
-| AAR | Kotlin / Java Android App，希望使用封装好的 API |
-| 直接打包 `.so` | 希望自行管理进程、事件和 PTY 的 Android App |
+**MT 管理器实机演示** · 普通 App 权限下执行 `pdn login Ubuntu` 进入 Ubuntu 24.04 LTS。黄框标出 MT 私有目录。[查看原图](docs/images/mt-ubuntu-original.jpg)
 
 `nolib` 表示不依赖 Termux 的动态库。PDN 仍使用 Android 系统 `libc.so`、`libdl.so`，下载、TLS 和解压组件静态链接；AAR 接入需要 Kotlin 标准库：Maven 依赖自动传递，本地 AAR 接入需手动添加。
 
@@ -64,7 +82,14 @@ GitHub 安卓 App 的页内目录跳转可能不可用；可通过上方按钮�
 - **Linux 存储**：目录必须可访问并支持 Unix 权限和符号链接，例如 App 私有目录或 Android shell 的 `/data/local/tmp`。`/sdcard` 适合下载包、备份和共享文件，不适合解压 rootfs。
 - **网络与共享文件**：在线安装需要网络权限，读取共享存储需要相应访问权限。
 
-PRoot 的 root 是模拟身份，宿主的真实 UID 和 SELinux 限制仍然有效。Shizuku 是可选的权限入口，安装和运行 Linux 本身不要求它。部署步骤见 [Shell 部署教程](docs/pdn-shell.md)和 [App 接入教程](docs/android-embedding.md)。
+### 进程所属与隔离机制
+
+在 `ps` 中，`pdn`（`libpdn.so`）和 `chdn`（`libchdn.so`）各有独立 PID。两者都是可执行文件，App 通过 `ProcessBuilder` 启动，不会调用 `System.loadLibrary("pdn")`。交互终端由 JNI 桥 `libptyjni.so` 或 `libchdnptyjni.so` 执行 `fork() → setsid() → execve()`。SDK 通过 stdout/stderr 或 PTY 接收输出，结构化事件单独写入 App 私有 JSONL 文件。
+
+- **PDN** 继承启动它的 App 或 shell 的真实 Android UID 和 SELinux 域。PRoot 只模拟 Linux root，不能用作运行不可信代码的安全边界。
+- **CHDN** 通过 `su` 以 `uid=0` 启动。每个 Linux 会话用 `unshare(CLONE_NEWNS)` 创建私有挂载命名空间，最后一个进程退出后挂载自动释放。 默认使用最小化的 `/dev`、只读的 `/sys` 和受限的内核能力。仅在可信任务需要宿主权限时使用 [`--danger`](CHDN.md)。PID 和网络命名空间仍与宿主共享，请勿用来隔离恶意 root 代码。
+
+Linux 子进程有独立地址空间，崩溃或自身内存耗尽不会直接导致宿主 JVM 崩溃或破坏其内存。系统内存紧张时 Android 仍可能终止宿主。取消或关闭 PTY 会话时，SDK 用 `kill(-pid, sig)` 向整个会话进程组发信号。
 
 ## 2. 下载与更新
 
@@ -72,6 +97,7 @@ PRoot 的 root 是模拟身份，宿主的真实 UID 和 SELinux 限制仍然有
 
 | 场景 | 文件 |
 | --- | --- |
+| Root 终端 / App | `chdn`、`chdn-engine-版本号.aar`（见 [CHDN](CHDN.md)） |
 | Android shell / MT 终端 | `pdn`，需要外部 loader 时配套 `proot-loader` |
 | Java/Kotlin App 接入 | `pdn-engine-版本号.aar` |
 | App 自行启动进程 | `libpdn.so`、`libproot-loader.so` |
@@ -80,7 +106,7 @@ PRoot 的 root 是模拟身份，宿主的真实 UID 和 SELinux 限制仍然有
 
 两种测试 App 各提供 Debug 与 R8 Release，用于演示 AAR / 直接 `.so` 接入，均使用测试签名，不作为生产应用。
 
-AAR 包含 Java/Kotlin 接口，以及 PDN、配套加载器和 PTY JNI 三个原生文件，保留全部终端会话接口。终端界面由宿主 App 提供。标准版与 lite 文件内容相同，任选一个导入即可。PDN 和加载器使用 `.so` 文件名供 APK 打包，但仍通过进程方式调用；`libptyjni.so` 则通过 JNI 调用。
+PDN AAR 内含引擎、加载器和 PTY JNI 桥。CHDN AAR 内含引擎和独立的 PTY JNI 桥。终端界面由 App 绘制。
 
 更新前退出旧 Linux 会话，替换程序并重新设置执行权限；已有 rootfs 不需要重装。ELF、`.so`、AAR 和 loader 应保持同一版本，`pdn version` 和 `pdn --version` 都应显示当前 PDN 版本。转发二进制时同时保留对应源码和许可证。
 
@@ -109,19 +135,29 @@ AAR 包含 Java/Kotlin 接口，以及 PDN、配套加载器和 PTY JNI 三个�
 
 ```kotlin
 dependencies {
-    implementation("io.github.emerladd:pdn-engine:1.2.0")
+    implementation("io.github.emerladd:pdn-engine:1.3.0")
 }
 ```
 
 普通任务需要输入时，使用 `startInteractive()`、`task.writeStdin()` 和 `task.closeStdin()`，详见 [stdin 接口](docs/pdn-aar-api.md#普通任务输入stdin)。默认任务仍关闭输入。
 
+**Kotlin · 自动选源安装 Alpine**
+
+```kotlin
+val pdn = PdnRuntime(host)
+val task = PdnOperations(pdn).start(pdn.install("alpine", mirror = "auto"), listener)
+```
+
+**Java · 安装 Python 镜像**
+
 ```java
 PdnRuntime pdn = new PdnRuntime(host);
 PdnOperations operations = new PdnOperations(pdn);
-PdnTask task = operations.start(pdn.install("alpine"), listener);
+PdnTask task = operations.start(
+    pdn.installOciImage("py", "docker.io/library/python:3.12-alpine"), listener);
 ```
 
-`host` 实现 `ProotHost`，`listener` 实现 `PdnListener`；`install()` 自身返回未启动的 `ProcessBuilder`。完整打包见 [App 接入教程](docs/android-embedding.md)，任务、查询、配置和终端接口见 [AAR API](docs/pdn-aar-api.md)，可运行工程见 [AAR 示例](examples/aar-probe/README.md)。
+`host` 实现 `ProotHost`，`listener` 实现 `PdnListener`；`install()` 和 `installOciImage()` 均返回未启动的 `ProcessBuilder`。完整打包见 [App 接入教程](docs/android-embedding.md)，任务、查询、配置和终端接口见 [AAR API](docs/pdn-aar-api.md)，可运行工程见 [AAR 示例](examples/aar-probe/README.md)。
 
 ### 3.5 直接打包 `.so` 接入 App
 
@@ -130,7 +166,7 @@ PdnTask task = operations.start(pdn.install("alpine"), listener);
 3. 使用进程参数设置 rootfs、缓存和挂载目录，通过 `ProcessBuilder` 或自己的 PTY 层启动。
 4. 从独立事件通道读取结构化结果，保留 stdout/stderr 用于 Linux 命令输出。
 
-这些 ELF 不使用 `System.loadLibrary("pdn")` 调用。目录、环境和事件协议见 [App 接入教程](docs/android-embedding.md)及[事件协议](docs/pdn-events.md)，完整工程见 [.so 示例](examples/so-probe/README.md)。
+目录、环境和事件协议见 [App 接入教程](docs/android-embedding.md)及[事件协议](docs/pdn-events.md)，完整工程见 [.so 示例](examples/so-probe/README.md)。
 
 ## 4. 已验证的使用场景
 
@@ -169,7 +205,7 @@ PdnTask task = operations.start(pdn.install("alpine"), listener);
 
 项目基于 [oonid/pr](https://github.com/oonid/pr)，保留其 Android PRoot 适配和原作者信息。引擎来自 [PRoot](https://github.com/proot-me/proot) / [Termux PRoot](https://github.com/termux/proot)，使用方式参考 [proot-distro](https://github.com/termux/proot-distro)。
 
-构建使用 [talloc / Samba](https://www.samba.org/)、[curl](https://curl.se/)、[Mbed TLS](https://github.com/Mbed-TLS/mbedtls)、[libarchive](https://www.libarchive.org/)、[zlib](https://zlib.net/) 和 [XZ Utils](https://tukaani.org/xz/)（`liblzma`，0BSD）。引擎沿用 GPL-2.0-or-later，talloc 为 LGPL-3.0-or-later；各组件范围见 [LICENSE](LICENSE) 和发布包中的许可材料，不能统一声明为 MIT。
+构建使用 [talloc / Samba](https://www.samba.org/)、[curl](https://curl.se/)、[Mbed TLS](https://github.com/Mbed-TLS/mbedtls)、[libarchive](https://www.libarchive.org/)、[zlib](https://zlib.net/)、 [XZ Utils](https://tukaani.org/xz/)（`liblzma`，0BSD）和 [Zstandard](https://github.com/facebook/zstd)（`libzstd`，BSD-3-Clause）。PRoot 引擎沿用 GPL-2.0-or-later，talloc 为 LGPL-3.0-or-later；各组件范围见 [LICENSE](LICENSE) 和发布包中的许可材料，不能统一声明为 MIT。
 
 转发二进制时同时保留对应源码、第三方许可证和构建信息。详见[发布材料](docs/pdn-build-and-release.md)。
 
@@ -189,11 +225,11 @@ PdnTask task = operations.start(pdn.install("alpine"), listener);
 ## 9. 现有局限
 
 - **实例迁移的范围**：clone 沿用备份复制规则；rename 迁移 rootfs 内的宿主绝对链接和保存的 bind，普通文件内容与环境变量中的路径不自动重写。SIGINT/SIGTERM 可回滚，SIGKILL/掉电恢复尚未实现。
-
 - **运行平台**：当前提供 ARM64 Android；不提供跨架构模拟，也不能保证所有 ROM、App 或权限环境可运行。
 - **权限和隔离**：PRoot 不提供真实 root，也不是安全隔离边界。Shizuku/shell 权限同样受 Android 限制；Linux 内的独立 adb 客户端不在这里描述的调试链路支持范围。
 - **系统调用兼容性**：原始 ELF 根据宿主已有的 seccomp 过滤器及查询结果选择追踪路径；已有过滤器、查询失败或显式禁用时使用完整追踪。普通 App 与 AAR 使用兼容策略。
-- **发行版来源**：支持内置的固定归档、从本地文件、标准输入或 HTTP/HTTPS URL 导入的自定义 rootfs 归档（`.tar`、`.tar.gz`、`.tar.xz`、`.tar.zst`）和 OCI/Docker 镜像。可用 `--image` 从 Registry v2 拉取镜像（可选 `--mirror`），或用 `--archive` 导入本地 `docker save` 或 OCI 布局的 tar 包。支持 zstd 压缩的 OCI 层，暂不支持自动镜像测速。
+- **发行版来源**：支持内置的固定归档、从本地文件、标准输入或 HTTP/HTTPS URL 导入的自定义 rootfs 归档（`.tar`、`.tar.gz`、`.tar.xz`、`.tar.zst`）和 OCI/Docker 镜像。可用 `--image` 从 Registry v2 拉取镜像（可选 `--mirror`），或用 `--archive` 导入本地 `docker save` 或 OCI 布局的 tar 包。支持 zstd 压缩的 OCI 层。
+- **镜像测速**：内置发行版支持 `--mirror auto` 并发探测 HTTPS HEAD 响应，优先尝试最先响应成功的源。实际下载速度可能不同。OCI 的 `--mirror` 用于指定仓库地址。
 - **界面与后台**：AAR 提供终端会话能力，不附带终端渲染控件或完整桌面；没有自动后台会话服务。使用 Shizuku 入口时应保持宿主前台。
 - **发布与更新**：设备本地自动拉源码、打补丁并更新 PRoot 的高级功能尚未实现。
 - **旧 pr 接口**：AAR 不包含旧 pr 原生组件；保留的兼容类中，依赖旧 pr-cli 的方法不能只靠 PDN AAR 运行。

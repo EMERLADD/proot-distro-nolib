@@ -7,6 +7,9 @@ typedef struct {
     char bind_kind[PDN_OPTION_MAX];
     char *binds[PDN_OPTION_MAX];
     char *env[PDN_OPTION_MAX];
+#ifdef PDN_CHROOT_ONLY
+    int danger; /* CLI only, never serialized. */
+#endif
     int bind_count;
     int env_count;
     char *user;

@@ -42,12 +42,16 @@ jobs:
           java-version: '17'
       - name: Test and build Android AAR
         working-directory: android
-        run: sh gradlew -PpdnEngineOnly=true :proot-engine:testDebugUnitTest :proot-engine:pdnCoverage :proot-engine:bundleReleaseAar
+        run: >-
+          sh gradlew -PpdnEngineOnly=true
+          :proot-engine:testDebugUnitTest :proot-engine:pdnCoverage :proot-engine:bundleReleaseAar
+          :chdn-engine:testDebugUnitTest :chdn-engine:chdnCoverage :chdn-engine:bundleReleaseAar
       - name: Package and verify AAR
         run: |
           python3 -m unittest discover -s tests -p test_release_packaging.py -v
           python3 -m unittest discover -s tests -p test_release_publish.py -v
-          python3 scripts/package-aar.py android/proot-engine/build/outputs/aar/proot-engine-release.aar
+          python3 scripts/package-aar.py android/proot-engine/build/outputs/aar/proot-engine-release.aar \
+            --chdn-aar android/chdn-engine/build/outputs/aar/chdn-engine-release.aar
       - name: Verify package checksums
         working-directory: build/packages
         run: sha256sum -c SHA256SUMS

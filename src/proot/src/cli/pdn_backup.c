@@ -275,8 +275,78 @@ static const char *safe_path(const char *path)
     }
 }
 
-static int unpack(int fd, const char *rootpath)
+#ifdef PDN_CHROOT_ONLY
+struct migration_entry {
+    struct migration_entry *next;
+    char *target; /* NULL for backing files */
+    char path[];
+};
+
+/* Walk from the staged cwd. Never traverse a symlink, including a guest
+ * absolute symlink which the kernel would interpret relative to the host. */
+static int migration_parent(char *path, char **leaf)
 {
+    int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    int parent = open(".", flags);
+    size_t depth = 0;
+    char *part;
+    while (parent >= 0 && (part = strsep(&path, "/"))) {
+        if (!path) {
+            if (!*part || !strcmp(part, ".") || !strcmp(part, "..")) break;
+            *leaf = part;
+            return parent;
+        }
+        if (!*part || !strcmp(part, ".")) continue;
+        if (!strcmp(part, "..")) {
+            if (!depth) break;
+            depth--;
+        } else depth++;
+        int child = openat(parent, part, flags);
+        close(parent);
+        parent = child;
+    }
+    if (parent >= 0) close(parent);
+    return -1;
+}
+
+static int migrate_entry(const struct migration_entry *entry)
+{
+    char path[4097], target[8194], actual[4097], *leaf, *backing;
+    struct stat st;
+    int source = -1, result = -1;
+    strcpy(path, entry->path); /* bounded by safe_path */
+    int parent = migration_parent(path, &leaf);
+    if (parent < 0) goto done;
+    if (!entry->target) {
+        if (fstatat(parent, leaf, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode))
+            result = unlinkat(parent, leaf, 0);
+        goto done;
+    }
+    ssize_t length = readlinkat(parent, leaf, actual, sizeof(actual));
+    if (length < 0 || (size_t)length != strlen(entry->target) ||
+        memcmp(actual, entry->target, length)) goto done;
+    size_t prefix = entry->target[0] == '/' ? 0 : (size_t)(leaf - path);
+    memcpy(target, entry->path, prefix);
+    strcpy(target + prefix, entry->target);
+    source = migration_parent(target, &backing);
+    if (source < 0 || fstatat(source, backing, &st, AT_SYMLINK_NOFOLLOW) < 0 ||
+        !S_ISREG(st.st_mode)) goto done;
+    if (unlinkat(parent, leaf, 0) == 0)
+        result = linkat(source, backing, parent, leaf, 0);
+done:
+    if (source >= 0) close(source);
+    if (parent >= 0) close(parent);
+    return result;
+}
+#endif
+
+static int unpack(int fd, const char *rootpath, int from_pdn)
+{
+#ifdef PDN_CHROOT_ONLY
+    struct migration_entry *pending[2] = {NULL, NULL};
+#else
+    (void)from_pdn;
+#endif
     struct archive *in = archive_read_new(), *out = archive_write_disk_new();
     struct archive_entry *entry;
     struct limits limits = {0};
@@ -303,7 +373,7 @@ static int unpack(int fd, const char *rootpath)
         if ((!strcmp(name, ".") || !strcmp(name, "./")) && type == AE_IFDIR) continue;
         path = safe_path(name);
         if (!path) { problem("archive_unsafe", "unsafe archive path"); goto done; }
-        if (excluded(path)) { if (archive_read_data_skip(in) != ARCHIVE_OK) { archive_problem(in, 0); goto done; } continue; }
+        if (excluded(path) || (from_pdn && !strcmp(path, ".pdn-instance"))) { if (archive_read_data_skip(in) != ARCHIVE_OK) { archive_problem(in, 0); goto done; } continue; }
         if (type != AE_IFREG && type != AE_IFDIR && type != AE_IFLNK && !archive_entry_hardlink(entry)) { problem("archive_unsupported", "unsupported archive entry"); goto done; }
         if (archive_entry_hardlink(entry)) {
             const char *target = safe_path(archive_entry_hardlink(entry)), *p;
@@ -325,6 +395,26 @@ static int unpack(int fd, const char *rootpath)
             free(relative);
         }
         const char *target = archive_entry_symlink(entry);
+#ifdef PDN_CHROOT_ONLY
+        if (from_pdn) {
+            int backing = l2s_target(path);
+            if (backing && (type != AE_IFREG || target)) {
+                problem("archive_unsafe", "invalid PRoot backing file"); goto done;
+            }
+            if (backing || (target && l2s_target(target))) {
+                size_t bytes = strlen(path) + 1;
+                if (target && strlen(target) > 4096) {
+                    problem("archive_limit_exceeded", "PRoot link exceeds limit"); goto done;
+                }
+                struct migration_entry *item = malloc(sizeof(*item) + bytes + (target ? strlen(target) + 1 : 0));
+                if (!item) { problem("out_of_memory", "cannot track PRoot link"); goto done; }
+                strcpy(item->path, path);
+                item->target = target ? strcpy(item->path + bytes, target) : NULL;
+                item->next = pending[backing];
+                pending[backing] = item;
+            }
+        } else
+#endif
         if (target && target[0] == '/' && l2s_target(target)) {
             char *rebased;
             if (!safe_path(target + 1) || excluded(target + 1)) { problem("archive_unsafe", "unsafe archive symlink"); goto done; }
@@ -352,6 +442,18 @@ done:
     if (in && archive_read_free(in) != ARCHIVE_OK) result = -1;
     if (out && archive_write_close(out) != ARCHIVE_OK) { if (!pdn_events_has_error()) archive_problem(out, 2); result = -1; }
     if (out) archive_write_free(out);
+#ifdef PDN_CHROOT_ONLY
+    /* Link every reference before removing any backing name. */
+    for (int i = 0; i < 2; i++) {
+        while (pending[i]) {
+            struct migration_entry *item = pending[i];
+            pending[i] = item->next;
+            if (!result && (stopped || migrate_entry(item) < 0))
+                result = problem("archive_unsafe", "cannot reconstruct staged PRoot hardlink");
+            free(item);
+        }
+    }
+#endif
     return result;
 }
 
@@ -381,7 +483,7 @@ static void clean_stage(int basefd, const struct archive_stage *stage)
         fprintf(stderr, "pdn: cannot clean staging directory: %s\n", stage->directory);
 }
 
-int pdn_archive(const char *name, const char *file, int restoring)
+int pdn_archive(const char *name, const char *file, int restoring, int from_pdn)
 {
     char *base = NULL, *resolved = NULL, *found = NULL, *rootpath = NULL;
     char *destination = NULL, *parent = NULL, *temp = NULL;
@@ -415,7 +517,8 @@ int pdn_archive(const char *name, const char *file, int restoring)
     if (count < 0 || (restoring ? count != 0 : count != 1)) {
         if (count < 0) system_error("file_io_failed", "rootfs missing or ambiguous", errno);
         else problem(count > 1 ? "name_ambiguous" : restoring ? "rootfs_exists" : "rootfs_missing",
-                     restoring ? "rootfs already exists; restore requires a new name" : "rootfs missing or ambiguous"); goto done;
+                     restoring ? "rootfs already exists; restore requires a new name" : "rootfs missing or ambiguous");
+        goto done;
     }
     cwd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (cwd < 0) { system_error("file_io_failed", "cannot open current directory", errno); goto done; }
@@ -428,7 +531,7 @@ int pdn_archive(const char *name, const char *file, int restoring)
         if (begin_stage(basefd, &stage, name, "extracting") < 0) goto done;
         if (asprintf(&rootpath, "%s/%s", resolved, name) < 0) { problem("out_of_memory", "cannot allocate restore path"); goto done; }
         if (fchdir(basefd) < 0 || chdir(stage.root) < 0) { system_error("file_io_failed", "cannot enter restore directory", errno); goto done; }
-        if (unpack(fd, rootpath) < 0) { fail("invalid, unsafe or incomplete rootfs archive"); goto done; }
+        if (unpack(fd, rootpath, from_pdn) < 0) { fail("invalid, unsafe or incomplete rootfs archive"); goto done; }
         if (lstat("bin", &st) < 0 || (!S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode))) {
             problem("archive_invalid", "archive does not contain a Linux rootfs at its top level"); goto done;
         }
@@ -752,7 +855,7 @@ static int move_instance(const char *source, const char *target, int cloning)
         archive_write_free(out); out = NULL;
         if (lseek(archivefd, 0, SEEK_SET) < 0 || fchdir(stagefd) < 0) { system_error("file_io_failed", "cannot read clone archive", errno); goto done; }
         if (pdn_recovery_phase(basefd, stage.directory, "extracting") < 0) goto done;
-        if (unpack(archivefd, destination) < 0) goto done;
+        if (unpack(archivefd, destination, 0) < 0) goto done;
         if (pdn_instance_relocate(stagefd, target, 1) < 0 || (has_config && pdn_options_save(stagefd, &migrated))) goto done;
         if (stopped) goto done;
         if (pdn_recovery_phase(basefd, stage.directory, "publishing") < 0) goto done;

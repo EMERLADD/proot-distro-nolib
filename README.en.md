@@ -2,19 +2,51 @@
 
 [简体中文](README.md) | English
 
-**[Rooted device? Run Linux with chdn and kernel chroot →](CHDN.en.md)**
+**[Rooted device? Run Linux with chdn or the chdn-engine SDK →](CHDN.en.md)**
 
-**ARM64 Android**. Find the current version on [GitHub Releases](https://github.com/EMERLADD/proot-distro-nolib/releases) and changes in [CHANGELOG](CHANGELOG.en.md).
+**Run Linux on ARM64 Android without Termux.** Open a shell with a single `pdn` binary or embed `pdn-engine` in your app. Rooted devices can also use native chroot.
 
-Rootless Linux distribution manager and embeddable SDK for ARM64 Android. Run Debian, Ubuntu, Alpine and Arch without Termux.
-
-[![Maven Central](https://img.shields.io/badge/Maven_Central-1.2.0-0969da)](https://central.sonatype.com/artifact/io.github.emerladd/pdn-engine/1.2.0)
+[![Maven Central](https://img.shields.io/badge/Maven_Central-1.3.0-0969da)](https://central.sonatype.com/artifact/io.github.emerladd/pdn-engine/1.3.0)
 
 ## Quick start
 
 [![Debug Android](https://img.shields.io/badge/Debug%20Android-6f42c1?style=for-the-badge)](docs/pdn-shizuku-android-shell.en.md)
 [![Embed in my App](https://img.shields.io/badge/Embed%20in%20my%20App-0969da?style=for-the-badge)](docs/android-embedding.en.md)
 [![Use in a Shell](https://img.shields.io/badge/Use%20in%20a%20Shell-238636?style=for-the-badge)](docs/pdn-shell.en.md)
+
+## What Can You Build & Do?
+
+| Project | Try it |
+| --- | --- |
+| **Code sandbox for an AI agent** | Embed `pdn-engine` in a local coding app. Mount `/workspace`, run Git, Python and Node.js builds and tests, and stream events and PTY output. |
+| **Docker images on your phone** | A single `pdn install oci` pulls ARM64 images from Docker Hub, GHCR or a private registry with credentials. Import a `docker save` archive offline. No Docker daemon required. |
+| **Linux in a file manager** | Drop the roughly 2 MB `pdn` binary into MT Manager’s terminal or an ADB shell. Install Debian, Ubuntu, Alpine or Arch for desktop CLI tools. |
+| **Terminals for mobile IDEs and automation** | Add `pdn-engine` or `chdn-engine` via Maven (local AAR for unpublished versions) for installs, automatic mirror selection, backup, restore and PTY sessions. Skip cross-compilation. |
+| **Android debugging from Linux scripts** | Start via Shizuku (`rish`) or ADB shell, configure system mounts and call `cmd`, `settings` and `getprop` from Python or shell scripts. |
+| **Linux workstation on a rooted device** | `chdn` and `chdn-engine` use `su` automatically and run kernel `chroot` without PRoot tracing overhead. Mount projects read-only with `--bind-ro`. |
+
+### 30-second CLI tour
+
+After [setting up pdn](docs/pdn-shell.en.md), let Alpine pick a mirror, then install the Python image as a separate instance named `py` and log in.
+
+```sh
+pdn install alpine --mirror auto
+pdn install oci --as py --image docker.io/library/python:3.12-alpine
+pdn login py
+```
+
+### PDN vs CHDN
+
+| CLI / SDK | Privileges and runtime | Best for |
+| --- | --- | --- |
+| `pdn` / `pdn-engine` | Rootless, emulated root via PRoot | Regular apps and Android shells |
+| `chdn` / `chdn-engine` | Real root, kernel chroot | Trusted workloads on rooted devices |
+
+Exit the PDN instance, then [migrate to CHDN](CHDN.en.md#4-storage-and-migration) in one pipeline. The original stays intact.
+
+```sh
+pdn backup alpine - | chdn restore alpine - --from-pdn
+```
 
 ## Contents
 
@@ -33,27 +65,13 @@ In-page navigation may not work in GitHub for Android. Open a standalone guide u
 
 ## 0. What is this?
 
-**PDN is a rootless Linux distribution manager and embeddable SDK for ARM64 Android, based on [pr](https://github.com/oonid/pr).** It combines the PRoot engine, downloads, verification, extraction and distribution management in one ARM64 Android program. It lets Android devices run Linux environments without installing Termux or requiring the host to provide Bash, Python, curl or tar.
+PDN bundles PRoot, downloads, verification, extraction and instance management in one executable. The host needs no Bash, Python, curl or tar.
 
 <p align="center">
   <img src="docs/images/mt-ubuntu-highlighted.png" alt="Ubuntu running through PDN in MT Manager’s built-in terminal, with the MT private directory highlighted" width="420">
 </p>
 
-**Device demonstration: from MT Manager into Ubuntu.** MT Manager’s built-in terminal emulator runs an Android shell with ordinary App privileges. The yellow outline marks MT’s private directory, `/data/user/0/bin.mt.plus/files/term/home`. Running `pdn login Ubuntu` enters Ubuntu 24.04 LTS (ARM64). Linux `root` is simulated by PRoot and does not grant Android root privileges; this path requires neither Termux nor Shizuku. The screenshot retains its original version number; see the [unannotated original](docs/images/mt-ubuntu-original.jpg).
-
-- **Manage Linux directly**: install, log in, execute commands, bind project directories, save configuration, back up, restore and remove distributions.
-- **Callable from other APKs**: two integration options, AAR and directly packaged `.so` files, for workspaces, AI frontends and other Apps needing Linux execution.
-- **GUI and terminal support**: Java/Kotlin APIs provide structured events, error suggestions, asynchronous tasks and independent PTY terminal sessions. The host draws the interface.
-- **Host-controlled paths**: executable, data, cache and project directories come from arguments or the host, without binding to MT Manager, Termux or a fixed App package name.
-- **Android debugging when permissions allow**: starting PDN from Shizuku/rish or ADB shell lets Linux call Android debugging commands such as `cmd`, `settings` and `getprop` with inherited privileges.
-
-The main paths above have been verified with **MT Manager, an independent APK built with the AAR, and an independent APK directly packaging `.so` files**. See [verified use cases](#4-verified-use-cases) for results. The Android debugging path verifies system commands with ADB shell-level privileges, not actual Android root or the full functionality of a standalone adb client inside Linux.
-
-| Integration method | Best suited for |
-| --- | --- |
-| Original ELF (`pdn`) | Terminal tools, shell environments and MT Manager |
-| AAR | Kotlin / Java Android Apps that want packaged APIs |
-| Direct `.so` packaging | Android Apps that manage processes, events and PTY themselves |
+**Ubuntu in MT Manager** · Running `pdn login Ubuntu` opens Ubuntu 24.04 LTS with ordinary app privileges. Yellow marks MT’s private directory. [Original screenshot](docs/images/mt-ubuntu-original.jpg)
 
 `nolib` means no dependency on Termux dynamic libraries. PDN still uses Android's `libc.so` and `libdl.so`; download, TLS and extraction components are statically linked. AAR integration also needs the Kotlin standard library: Maven brings it transitively, while local AAR imports require it explicitly.
 
@@ -64,7 +82,14 @@ The main paths above have been verified with **MT Manager, an independent APK bu
 - **Linux storage**: an accessible directory supporting Unix permissions and symbolic links, such as App-private storage or Android shell's `/data/local/tmp`. `/sdcard` is suitable for downloads, backups and shared files, not rootfs extraction.
 - **Networking and shared files**: online installation needs network permission; shared storage requires the corresponding access permissions.
 
-PRoot's root identity is simulated; the host's actual UID and SELinux restrictions still apply. Shizuku is an optional privilege entry point, not a requirement for installing or running Linux. See [shell deployment](docs/pdn-shell.en.md) and [App integration](docs/android-embedding.en.md).
+### Process Ownership & Isolation
+
+In `ps`, look for separate PIDs for `pdn` (`libpdn.so`) and `chdn` (`libchdn.so`). Both are standalone executables. The app launches them with `ProcessBuilder` and never calls `System.loadLibrary("pdn")`. For a PTY, the JNI bridge (`libptyjni.so` or `libchdnptyjni.so`) runs `fork() → setsid() → execve()`. Output travels over stdout/stderr or the PTY. Structured events go to a separate app-private JSONL file.
+
+- **PDN** inherits the launching app’s or shell’s real Android UID and SELinux domain. PRoot emulates Linux root and offers no security boundary for untrusted code.
+- **CHDN** starts under `su` as `uid=0`. Each Linux session creates a private mount namespace with `unshare(CLONE_NEWNS)`. Its mounts disappear when the last process in that namespace exits. Sessions default to minimal `/dev`, read-only `/sys` and limited capabilities. Reserve [`--danger`](CHDN.en.md) for trusted tasks requiring host privileges. PID and network namespaces remain shared, so CHDN cannot sandbox malicious root code.
+
+Separate address spaces keep a Linux child crash or out-of-memory failure from directly crashing the host JVM or corrupting its memory. Android can still kill the host under system memory pressure. Cancelling or closing a PTY session signals its process group with `kill(-pid, sig)`.
 
 ## 2. Downloads and updates
 
@@ -72,6 +97,7 @@ Get matching files from [Releases](https://github.com/EMERLADD/proot-distro-noli
 
 | Use case | Files |
 | --- | --- |
+| Rooted shell / app | `chdn`, `chdn-engine-VERSION.aar` (see [CHDN](CHDN.en.md)) |
 | Android shell / MT terminal | `pdn`, with matching `proot-loader` when an external loader is needed |
 | Java/Kotlin App integration | `pdn-engine-VERSION.aar` |
 | App-managed process launch | `libpdn.so`, `libproot-loader.so` |
@@ -80,7 +106,7 @@ Get matching files from [Releases](https://github.com/EMERLADD/proot-distro-noli
 
 Both test Apps offer Debug and R8 Release builds demonstrating AAR / direct `.so` integration. All use test signing keys and are not production Apps.
 
-The AAR contains Java/Kotlin APIs and three native files: PDN, its loader and PTY JNI. All terminal session APIs are retained; the host App provides the terminal interface. The standard and lite files have identical contents, so import either one. PDN and its loader use `.so` filenames for APK packaging but are invoked through processes; `libptyjni.so` is called through JNI.
+Both AARs bundle their own engine and PTY JNI bridge. PDN also includes its loader. The app renders the terminal.
 
 Exit old Linux sessions before updating, replace the program and restore its executable permissions. Existing rootfs installations do not need reinstalling. Keep ELF, `.so`, AAR and loader versions aligned; both `pdn version` and `pdn --version` should report the current PDN version. Retain corresponding source and licenses when redistributing binaries.
 
@@ -109,19 +135,29 @@ For Android shell privileges, start through Shizuku/rish or ADB shell, then conf
 
 ```kotlin
 dependencies {
-    implementation("io.github.emerladd:pdn-engine:1.2.0")
+    implementation("io.github.emerladd:pdn-engine:1.3.0")
 }
 ```
 
 For ordinary task input, use `startInteractive()`, `task.writeStdin()` and `task.closeStdin()`; see the [stdin API](docs/pdn-aar-api.en.md#ordinary-task-input-stdin). Default tasks still close input.
 
+**Kotlin · Install Alpine with automatic mirror selection**
+
+```kotlin
+val pdn = PdnRuntime(host)
+val task = PdnOperations(pdn).start(pdn.install("alpine", mirror = "auto"), listener)
+```
+
+**Java · Install the Python image**
+
 ```java
 PdnRuntime pdn = new PdnRuntime(host);
 PdnOperations operations = new PdnOperations(pdn);
-PdnTask task = operations.start(pdn.install("alpine"), listener);
+PdnTask task = operations.start(
+    pdn.installOciImage("py", "docker.io/library/python:3.12-alpine"), listener);
 ```
 
-`host` implements `ProotHost`; `listener` implements `PdnListener`. `install()` itself returns an unstarted `ProcessBuilder`. See [App integration](docs/android-embedding.en.md) for packaging, the [AAR API](docs/pdn-aar-api.en.md) for tasks, queries, configuration and terminals, and the [AAR example](examples/aar-probe/README.en.md) for a runnable project.
+`host` implements `ProotHost`; `listener` implements `PdnListener`. Each install method returns an unstarted `ProcessBuilder`. See [App integration](docs/android-embedding.en.md) for packaging, the [AAR API](docs/pdn-aar-api.en.md) for tasks, queries, configuration and terminals, and the [AAR example](examples/aar-probe/README.en.md) for a runnable project.
 
 ### 3.5 Integrate an App by directly packaging `.so` files
 
@@ -169,7 +205,7 @@ Standalone PDN does not need Java, Gradle or Rust to build; the AAR needs the An
 
 The project is based on [oonid/pr](https://github.com/oonid/pr), retaining its Android PRoot adaptations and original author information. The engine comes from [PRoot](https://github.com/proot-me/proot) / [Termux PRoot](https://github.com/termux/proot); usage draws on [proot-distro](https://github.com/termux/proot-distro).
 
-Build components include [talloc / Samba](https://www.samba.org/), [curl](https://curl.se/), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls), [libarchive](https://www.libarchive.org/), [zlib](https://zlib.net/) and [XZ Utils](https://tukaani.org/xz/) (`liblzma`, 0BSD). The engine retains GPL-2.0-or-later, and talloc uses LGPL-3.0-or-later. See [LICENSE](LICENSE) and bundled license materials for each component's scope; the project cannot be uniformly declared MIT.
+Build components include [talloc / Samba](https://www.samba.org/), [curl](https://curl.se/), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls), [libarchive](https://www.libarchive.org/), [zlib](https://zlib.net/), [XZ Utils](https://tukaani.org/xz/) (`liblzma`, 0BSD) and [Zstandard](https://github.com/facebook/zstd) (`libzstd`, BSD-3-Clause). PRoot retains GPL-2.0-or-later, and talloc uses LGPL-3.0-or-later. See [LICENSE](LICENSE) and bundled license materials for each component's scope; the project cannot be uniformly declared MIT.
 
 Retain corresponding source, third-party licenses and build information when redistributing binaries. See [release materials](docs/pdn-build-and-release.en.md).
 
@@ -189,11 +225,11 @@ See [frequently asked questions](docs/pdn-faq.en.md) for commands and troublesho
 ## 9. Current limitations
 
 - **Instance migration**: clone follows backup copying rules. Rename migrates rootfs-owned host-absolute links and saved binds; arbitrary file contents and environment strings are not rewritten. Handled SIGINT/SIGTERM can roll back; SIGKILL/power-loss recovery is not implemented.
-
 - **Platform**: ARM64 Android is currently provided. There is no cross-architecture emulation or guarantee of compatibility with every ROM, App or permission environment.
 - **Permissions and isolation**: PRoot provides neither actual root nor a security isolation boundary. Shizuku/shell privileges remain restricted by Android; a standalone adb client inside Linux is outside the debugging flow described here.
 - **System call compatibility**: The native ELF selects its tracing path based on inherited seccomp filters and inspection results. Existing filters, inspection failures and explicit disabling use full tracing. Ordinary Apps and the AAR use the compatibility policy.
-- **Distribution sources**: PDN supports pinned built-in archives, custom rootfs archives (`.tar`, `.tar.gz`, `.tar.xz`, `.tar.zst`) from local files, stdin or HTTP/HTTPS URLs, and OCI/Docker images. Pull from Registry v2 with `--image` and an optional `--mirror`, or import a local `docker save` or OCI layout tar with `--archive`. PDN supports zstd-compressed OCI layers. PDN does not yet support automatic mirror speed tests.
+- **Distribution sources**: PDN supports pinned built-in archives, custom rootfs archives (`.tar`, `.tar.gz`, `.tar.xz`, `.tar.zst`) from local files, stdin or HTTP/HTTPS URLs, and OCI/Docker images. Pull from Registry v2 with `--image` and an optional `--mirror`, or import a local `docker save` or OCI layout tar with `--archive`. PDN supports zstd-compressed OCI layers.
+- **Mirror selection**: For built-in distributions, `--mirror auto` probes mirrors concurrently with HTTPS HEAD and tries the first successful responder. Download throughput may differ. For OCI, `--mirror` specifies a registry endpoint.
 - **UI and background execution**: the AAR provides terminal sessions, without a terminal rendering widget or full desktop. There is no automatic background session service. The tested Shizuku flow requires the host to stay foregrounded.
 - **Releases and updates**: The advanced feature for automatically fetching source, patching and updating PRoot on the device is not implemented.
 - **Legacy pr interfaces**: the AAR excludes legacy pr native components. Retained compatibility classes with methods requiring old pr-cli cannot run those methods using only the PDN AAR.

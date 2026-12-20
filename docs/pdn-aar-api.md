@@ -6,7 +6,7 @@ AAR 仅打包 PDN 所需原生组件，保留配置对象、异步任务、独�
 
 ## 产物与目录
 
-可通过 Maven Central 使用 `implementation("io.github.emerladd:pdn-engine:1.2.0")`，Kotlin 标准库自动传递；完整仓库配置见 [App 接入教程](android-embedding.md)。下面的文件名用于本地 AAR 和直接 ELF 接入。
+可通过 Maven Central 使用 `implementation("io.github.emerladd:pdn-engine:1.3.0")`，Kotlin 标准库自动传递；完整仓库配置见 [App 接入教程](android-embedding.md)。下面的文件名用于本地 AAR 和直接 ELF 接入。
 
 | 文件 | 内容 |
 | --- | --- |

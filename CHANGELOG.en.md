@@ -2,6 +2,14 @@
 
 [简体中文](CHANGELOG.md) | English · [README](README.en.md)
 
+## v1.3.0 — 2026-12-21
+
+- Added the standalone Android SDK `android/chdn-engine` (`io.github.emerladd:chdn-engine`, package `id.or.oo.chdn.engine`). It requires neither PRoot nor talloc. Its `libchdnptyjni.so` coexists with PDN’s JNI library. `CHDN_EVENT_OWNER_UID` gives the app ownership of event files written by root.
+- Migrate explicitly from PRoot to chroot with `chdn restore <name> <archive|-> --from-pdn`, `ChdnRuntime.migrateFromPdn*`, or `ChdnDocuments.migrateFromPdn`. Migration restores symlinks targeting `.l2s.*` and `.proot.l2s.*` as real hardlinks.
+- `chdn` automatically elevates through `su`, preserving `CHDN_ROOTFS_DIR`, the TTY, and stdin pipes. A guard prevents recursion. Set `CHDN_NO_AUTO_SU=1` to disable elevation.
+- By default, a minimal tmpfs at `/dev` hides `/dev/block`, `/sys` is read-only, and reduced capabilities block escapes through `chroot` or `mount`. Opt out with `--danger` or `ChdnConfiguration.withDanger(true)`.
+- Updated CI and release packaging for `chdn-engine-1.3.0.aar` and refreshed the Chinese and English README and CHDN guides.
+
 ## v1.2.0 — 2026-12-21
 
 **`chdn` (`chroot-distro-nolib`)** is a standalone Linux backend for root users with no PRoot or talloc dependency. Its default `CHDN_ROOTFS_DIR` is separate from PDN’s. Each session isolates mounts with `unshare(CLONE_NEWNS)` and `MS_REC | MS_PRIVATE`. Mounts disappear when the namespace is destroyed. The kernel enforces `--bind-ro`, and nonzero UIDs receive the Android networking groups `AID_INET` (3003) and `AID_NET_RAW` (3004). See the [English](CHDN.en.md) and [Chinese](CHDN.md) guides.

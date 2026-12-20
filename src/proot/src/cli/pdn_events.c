@@ -102,6 +102,19 @@ static void unexpected_exit(void)
     }
 }
 
+#ifdef PDN_CHROOT_ONLY
+static int event_owner(uid_t owner)
+{
+    uid_t uid = getuid();
+    if (owner == uid) return 1;
+    const char *value = getenv("CHDN_EVENT_OWNER_UID");
+    if (uid != 0 || !value || !*value || value[strspn(value, "0123456789")]) return 0;
+    errno = 0;
+    unsigned long expected = strtoul(value, NULL, 10);
+    return !errno && expected < (uid_t)-1 && expected == owner;
+}
+#endif
+
 int pdn_events_begin(const char *name)
 {
     const char *path = getenv("PDN_EVENT_FILE"), *id = getenv("PDN_OPERATION_ID");
@@ -120,7 +133,12 @@ int pdn_events_begin(const char *name)
         event_fd = open(path, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     struct stat st;
     if (event_fd < 0 || fstat(event_fd, &st) < 0 || !S_ISREG(st.st_mode) ||
-        st.st_uid != getuid() || st.st_nlink != 1 || st.st_size != 0 || (st.st_mode & 077) != 0) {
+#ifdef PDN_CHROOT_ONLY
+        !event_owner(st.st_uid) || (st.st_mode & 0777) != 0600 ||
+#else
+        st.st_uid != getuid() || (st.st_mode & 077) != 0 ||
+#endif
+        st.st_nlink != 1 || st.st_size != 0) {
         fprintf(stderr, "pdn: event channel unavailable; use a private empty regular file owned by this process\n");
         if (event_fd >= 0) close(event_fd);
         event_fd = -1;

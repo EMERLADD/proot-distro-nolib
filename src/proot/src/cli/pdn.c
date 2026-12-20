@@ -14,9 +14,14 @@
 #include "cli/pdn_json.h"
 #include "cli/pdn_instance.h"
 #ifdef PDN_CHROOT_ONLY
+#include <limits.h>
+
 #include "cli/pdn_chroot.h"
 #define PDN_VERSION_ONLY
 #include "cli/proot.h"
+
+/* Set only during unprivileged CLI argument validation. */
+static int checking;
 #else
 #include "cli/pdn_exec_policy.h"
 #endif
@@ -29,7 +34,7 @@ int pdn_cache(const char *name, int clearing, int json, int yes);
 int pdn_recovery(const char *id, int clearing, int json);
 int pdn_available_json(void);
 int pdn_mirrors_json(const char *name);
-int pdn_archive(const char *name, const char *file, int restoring);
+int pdn_archive(const char *name, const char *file, int restoring, int from_pdn);
 int pdn_clone(const char *source, const char *target);
 int pdn_rename(const char *source, const char *target);
 #endif
@@ -176,7 +181,11 @@ static int help(void)
          "  " PDN_MANAGER " install custom --as NAME (--archive PATH|- | --url URL) [--sha256 HEX]\n"
          "  " PDN_MANAGER " install DISTRO [--name INSTANCE] [--mirror NAME|auto | --archive PATH]\n"
          "  " PDN_MANAGER " mirrors [NAME] [--json]\n  " PDN_MANAGER " list --available [--json]\n"
-         "  " PDN_MANAGER " backup NAME FILE.tar.gz|-\n  " PDN_MANAGER " restore NAME FILE.tar.gz|-\n"
+         "  " PDN_MANAGER " backup NAME FILE.tar.gz|-\n  " PDN_MANAGER " restore NAME FILE.tar.gz|-"
+#ifdef PDN_CHROOT_ONLY
+         " [--from-pdn]"
+#endif
+         "\n"
          "  " PDN_MANAGER " clone SOURCE TARGET\n  " PDN_MANAGER " rename SOURCE TARGET\n"
          "  " PDN_MANAGER " cache list [DISTRO] [--json]\n  " PDN_MANAGER " cache clear [DISTRO] --yes\n"
          "  " PDN_MANAGER " recovery list [--json]\n  " PDN_MANAGER " recovery clear [ID] --yes\n"
@@ -191,6 +200,8 @@ static int help(void)
          "           --deny-command NAME, --command-cwd NAME /DIRECTORY (repeatable)\n"
 #else
          "           --bind-ro HOST[:GUEST] (read-only kernel bind)\n"
+         "  Login/exec: hardened by default (minimal /dev, read-only /sys, limited capabilities).\n"
+         "              --danger restores host /dev, writable /sys and full capabilities.\n"
 #endif
          "  Login/exec: --no-config bypasses saved defaults.\n"
          "  Config replaces all saved options; no options shows defaults as JSON.\n"
@@ -251,6 +262,9 @@ static int parse_bind(const char *spec, char **binding)
         return fail("bind destination must be an absolute path without colons", spec);
     if (spec[strlen(spec) - 1] == '!' || (colon && colon[-1] == '!'))
         return fail("bind ! suffix is unsupported", spec);
+#ifdef PDN_CHROOT_ONLY
+    if (checking) return 0;
+#endif
     host = colon ? strndup(spec, (size_t)(colon - spec)) : strdup(spec);
     if (!host) return coded_fail("out_of_memory", "out of memory", "bind");
     resolved = realpath(host, NULL);
@@ -297,13 +311,19 @@ static int resolve_root(int argc, char *const argv[], char **root, int *command)
     if (equal(argv[2], "--rootfs")) {
         if (argc < 4 || !*argv[3]) return fail("missing path", "--rootfs");
         requested = argv[3];
-        candidate = strdup(requested);
         *command = 4;
+#ifdef PDN_CHROOT_ONLY
+        if (checking) return 0;
+#endif
+        candidate = strdup(requested);
     } else {
         DIR *dir;
         struct dirent *entry;
         requested = argv[2];
         if (!valid_name(requested)) return fail("invalid name", requested);
+#ifdef PDN_CHROOT_ONLY
+        if (checking) { *command = 3; return 0; }
+#endif
         base = pdn_rootfs_base();
         if (!base) return coded_fail(nonempty(PDN_ROOTFS_ENV) || nonempty("HOME") ? "out_of_memory" : "invalid_argument", "set " PDN_ROOTFS_ENV " or HOME", requested);
         dir = opendir(base);
@@ -350,6 +370,97 @@ static int resolve_root(int argc, char *const argv[], char **root, int *command)
     return result;
 }
 
+#ifdef PDN_CHROOT_ONLY
+/* execve strings cannot contain embedded NULs. Quote for one shell parse. */
+static void shell_word(FILE *out, const char *value)
+{
+    fputc('\'', out);
+    for (; *value; value++) {
+        if (*value == '\'') fputs("'\\''", out);
+        else fputc(*value, out);
+    }
+    fputc('\'', out);
+}
+
+static int flag_is(const char *key, const char *expected)
+{
+    const char *value = getenv(key);
+    return value && !strcmp(value, expected);
+}
+
+static const char *elevate(int argc, char *const argv[])
+{
+    static const char *const keys[] = {
+        "HOME", "TMPDIR", "TERM", "LANG", "PDN_EVENT_FILE", "PDN_OPERATION_ID",
+        "PDN_OCI_USERNAME", "PDN_OCI_PASSWORD", "PDN_OCI_TOKEN",
+        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy",
+        "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "CHDN_EVENT_OWNER_UID"
+    };
+    static const char *const paths[] = {
+        "/system/bin/su", "/sbin/su", "/su/bin/su", "/vendor/bin/su"
+    };
+    if (flag_is("CHDN_AUTO_SU_ATTEMPTED", "1")) return "su did not grant root";
+    if (flag_is("CHDN_NO_AUTO_SU", "1") || flag_is("CHDN_AUTO_SU", "0"))
+        return "automatic su disabled";
+
+    char exe[PATH_MAX + 1], *command = NULL;
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe));
+    if (n > PATH_MAX) return "executable path too long";
+    if (n > 0) exe[n] = 0;
+    char *base = pdn_rootfs_base();
+    if (!base && (nonempty(PDN_ROOTFS_ENV) || nonempty("HOME"))) return "out of memory";
+    if (!base && !(argc >= 4 && equal(argv[2], "--rootfs") &&
+                   (equal(argv[1], "login") || equal(argv[1], "exec") || equal(argv[1], "config"))))
+        return "set CHDN_ROOTFS_DIR or HOME";
+
+    size_t length = 0;
+    FILE *out = open_memstream(&command, &length);
+    if (!out) { free(base); return "cannot allocate su command"; }
+    fputs("exec /system/bin/env CHDN_AUTO_SU_ATTEMPTED=1", out);
+    if (base) {
+        fputs(" CHDN_ROOTFS_DIR=", out);
+        shell_word(out, base);
+        free(base);
+    }
+    if (!getenv("CHDN_EVENT_OWNER_UID"))
+        fprintf(out, " CHDN_EVENT_OWNER_UID=%lu", (unsigned long)getuid());
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        const char *value = getenv(keys[i]);
+        if (!value) continue;
+        fprintf(out, " %s=", keys[i]);
+        shell_word(out, value);
+    }
+    for (int i = 0; i < argc; i++) {
+        fputc(' ', out);
+        shell_word(out, !i && n > 0 ? exe : argv[i]);
+    }
+    int failed = ferror(out);
+    if (fclose(out) || failed) { free(command); return "cannot build su command"; }
+
+    /* Create new event files as the caller. Root validates the empty channel. */
+    const char *events = nonempty("PDN_EVENT_FILE");
+    if (events) {
+        int fd = open(events, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+        if (fd >= 0) close(fd);
+        else if (errno != EEXIST) { free(command); return "event channel unavailable"; }
+    }
+    const char *su = nonempty("CHDN_SU_BIN");
+    for (size_t i = 0; !su && i < sizeof(paths) / sizeof(paths[0]); i++)
+        if (!access(paths[i], X_OK)) su = paths[i];
+    char *args[] = {"su", "-c", command, NULL};
+    if (su) execv(su, args);
+    else execvp("su", args);
+    int saved = errno;
+    free(command);
+    return strerror(saved);
+}
+
+enum { NEED_ROOT = -1 };
+#define REQUIRE_ROOT() do { if (checking) return NEED_ROOT; } while (0)
+#else
+#define REQUIRE_ROOT() ((void)0)
+#endif
+
 int pdn_login(int argc, char *const argv[])
 {
     char *root = NULL, *temp = NULL;
@@ -366,12 +477,6 @@ int pdn_login(int argc, char *const argv[])
     if (argc == 3 && (equal(argv[2], "--help") || equal(argv[2], "-h"))) return help();
 #ifndef PDN_CHROOT_ONLY
     pdn_exec_rule_count = 0;
-#else
-    if (!config && geteuid() != 0) {
-        fprintf(stderr, "chdn: root required. Use su -c 'chdn %s NAME ...'\n", argv[1]);
-        pdn_events_problem("root_required", "chdn login and exec require root", "Use su -c 'chdn ...'");
-        return 2;
-    }
 #endif
     result = resolve_root(argc, argv, &root, &command);
     if (result) goto done;
@@ -397,6 +502,7 @@ int pdn_login(int argc, char *const argv[])
 #endif
         if (equal(option, "--bind") || equal(option, "-b")) kind = 'b';
 #ifdef PDN_CHROOT_ONLY
+        else if (!config && equal(option, "--danger")) { options.danger = 1; continue; }
         else if (equal(option, "--bind-ro")) kind = 'r';
 #endif
         else if (equal(option, "--env") || equal(option, "-e")) kind = 'e';
@@ -414,7 +520,7 @@ int pdn_login(int argc, char *const argv[])
         }
         if (kind == 'b' || kind == 'r') {
             result = parse_bind(argv[command++], &binding);
-            if (!result) result = pdn_option_add(&cli, kind, binding);
+            if (!result && binding) result = pdn_option_add(&cli, kind, binding);
             free(binding);
         } else result = pdn_option_add(&cli, kind, argv[command++]);
         if (result) goto done;
@@ -429,6 +535,9 @@ int pdn_login(int argc, char *const argv[])
         result = fail("missing guest command", "exec requires -- COMMAND ARG...");
         goto done;
     }
+#ifdef PDN_CHROOT_ONLY
+    if (checking) { result = NEED_ROOT; goto done; }
+#endif
     rootfd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (rootfd < 0) {
         result = root_error("rootfs unavailable or locked by another operation", root, errno);
@@ -617,10 +726,25 @@ static int dispatch(int argc, char *const argv[])
 #endif
     if (argc > 1) {
 #ifdef PDN_WITH_INSTALL
+        for (int i = 2; i < argc && !equal(argv[i], "--"); i++) {
+#ifdef PDN_CHROOT_ONLY
+            if (equal(argv[i], "--danger") && !equal(argv[1], "login") && !equal(argv[1], "exec"))
+                return fail("invalid option", argv[i]);
+#endif
+            if (!equal(argv[i], "--from-pdn")) continue;
+#ifdef PDN_CHROOT_ONLY
+            if (i == 4 && argc == 5 && equal(argv[1], "restore")) {
+                REQUIRE_ROOT();
+                return pdn_archive(argv[2], argv[3], 1, 1);
+            }
+#endif
+            return fail("invalid option", argv[i]);
+        }
         if (equal(argv[1], "backup") || equal(argv[1], "restore")) {
             if (argc == 3 && (equal(argv[2], "--help") || equal(argv[2], "-h"))) return help();
             if (argc != 4) return fail("usage", "backup|restore NAME FILE.tar.gz");
-            return pdn_archive(argv[2], argv[3], equal(argv[1], "restore"));
+            REQUIRE_ROOT();
+            return pdn_archive(argv[2], argv[3], equal(argv[1], "restore"), 0);
         }
         if (equal(argv[1], "recovery")) {
             if (argc < 3 || (!equal(argv[2], "list") && !equal(argv[2], "clear")))
@@ -634,6 +758,7 @@ static int dispatch(int argc, char *const argv[])
                 else return fail("unexpected argument", argv[i]);
             }
             if (clearing && !yes) return fail("confirmation required", "recovery clear [ID] --yes");
+            REQUIRE_ROOT();
             return pdn_recovery(id, clearing, json);
         }
         if (equal(argv[1], "cache")) {
@@ -649,6 +774,7 @@ static int dispatch(int argc, char *const argv[])
                 else return fail("unexpected argument", argv[i]);
             }
             if (clearing && !yes) return fail("confirmation required", "cache clear [DISTRO] --yes");
+            REQUIRE_ROOT();
             return pdn_cache(distro, clearing, json, yes);
         }
         if (equal(argv[1], "mirrors")) {
@@ -664,6 +790,7 @@ static int dispatch(int argc, char *const argv[])
         if (equal(argv[1], "clone") || equal(argv[1], "rename")) {
             if (argc == 3 && (equal(argv[2], "--help") || equal(argv[2], "-h"))) return help();
             if (argc != 4) return fail("usage", "clone SOURCE TARGET | rename SOURCE TARGET");
+            REQUIRE_ROOT();
             return equal(argv[1], "clone") ? pdn_clone(argv[2], argv[3]) : pdn_rename(argv[2], argv[3]);
         }
         if (equal(argv[1], "install")) {
@@ -704,6 +831,7 @@ static int dispatch(int argc, char *const argv[])
             }
             if (sha256 && (strlen(sha256) != 64 || strspn(sha256, "0123456789abcdefABCDEF") != 64))
                 return fail("expected exactly 64 hexadecimal characters", "--sha256");
+            REQUIRE_ROOT();
             return pdn_install_as(argv[2], archive, mirror, alias, url, sha256, image);
         }
 #endif
@@ -713,6 +841,7 @@ static int dispatch(int argc, char *const argv[])
             if (argc < 3 || argc > 4 || (argc == 4 && !equal(argv[3], "--yes") && !equal(argv[3], "-y")))
                 return fail("usage", "uninstall NAME [--yes | -y]");
             if (!valid_name(argv[2])) return fail("invalid name", argv[2]);
+            REQUIRE_ROOT();
             return pdn_remove(argv[2], argc == 4);
         }
         if (equal(argv[1], "list") || equal(argv[1], "ls")) {
@@ -729,6 +858,7 @@ static int dispatch(int argc, char *const argv[])
 #else
             (void)available;
 #endif
+            REQUIRE_ROOT();
             return list(json);
         }
         if (equal(argv[1], "help")) return help();
@@ -766,10 +896,32 @@ int main(int argc, char *const argv[])
         if (equal(argv[1], "ls")) operation = "list";
         if (equal(argv[1], "uninstall")) operation = "remove";
     }
+#ifdef PDN_CHROOT_ONLY
+    /* Validate locally before opening the event channel. Only the final
+     * process may write the started record. */
+    const char *failure = NULL;
+    int result = 0;
+    if (geteuid() != 0 && !equal(operation, "version") && !equal(operation, "help") &&
+        !equal(operation, "mirrors") && !equal(operation, "unknown") && !equal(operation, "proot")) {
+        checking = 1;
+        result = dispatch(argc, argv);
+        if (result == NEED_ROOT) failure = elevate(argc, argv);
+    }
+#endif
     int status = pdn_events_begin(operation);
     if (status) return status;
     pdn_events_stage("preparing");
-    status = dispatch(argc, argv);
+#ifdef PDN_CHROOT_ONLY
+    if (failure) {
+        fprintf(stderr, "chdn: root required: %s. Use su -c 'chdn ...'\n", failure);
+        pdn_events_problem("root_required", failure, "Use su -c 'chdn ...'");
+        status = 2;
+    } else if (checking) {
+        status = result;
+        if (status) pdn_events_problem("invalid_argument", "Invalid arguments", "See chdn help");
+    } else
+#endif
+        status = dispatch(argc, argv);
     pdn_events_finish(status);
     return status;
 }

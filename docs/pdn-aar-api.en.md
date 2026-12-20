@@ -6,7 +6,7 @@ The AAR packages PDN's native components and provides configuration objects, asy
 
 ## Artifacts and layout
 
-Use `implementation("io.github.emerladd:pdn-engine:1.2.0")` through Maven Central; the Kotlin standard library is transitive. See [App integration](android-embedding.en.md) for repository configuration. The filenames below apply to local AAR and direct ELF integration.
+Use `implementation("io.github.emerladd:pdn-engine:1.3.0")` through Maven Central; the Kotlin standard library is transitive. See [App integration](android-embedding.en.md) for repository configuration. The filenames below apply to local AAR and direct ELF integration.
 
 | File | Contents |
 | --- | --- |

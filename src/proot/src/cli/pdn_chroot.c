@@ -1,3 +1,7 @@
+#ifdef PDN_CHROOT_ONLY
+#include <linux/capability.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -54,6 +58,71 @@ static int attach(int fd, const char *source, const char *type, unsigned long fl
     return 0;
 }
 
+static int bind_device(int dev, const char *source, int optional)
+{
+    struct stat st;
+    if (stat(source, &st)) return optional && errno == ENOENT ? 0 : -1;
+    if (!S_ISCHR(st.st_mode)) { errno = ENODEV; return -1; }
+    return attach(target_fd(dev, strrchr(source, '/') + 1, 0, 1), source, NULL, MS_BIND, NULL);
+}
+
+static const char *minimal_dev(int root)
+{
+    if (attach(target_fd(root, "dev", 1, 1), "tmpfs", "tmpfs",
+               MS_NOSUID | MS_NOEXEC, "mode=755")) return "/dev";
+    int dev = target_fd(root, "dev", 1, 0);
+    if (dev < 0) return "/dev";
+    const char *devices[] = {"/dev/null", "/dev/zero", "/dev/full", "/dev/random",
+                             "/dev/urandom", "/dev/tty", NULL};
+    for (int i = 0; devices[i]; i++)
+        if (bind_device(dev, devices[i], 1)) return devices[i];
+    if (attach(target_fd(dev, "pts", 1, 1), "/dev/pts", NULL, MS_BIND, NULL)) return "/dev/pts";
+    if (attach(target_fd(dev, "shm", 1, 1), "tmpfs", "tmpfs",
+               MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=1777")) return "/dev/shm";
+    if (symlinkat("/proc/self/fd", dev, "fd") ||
+        symlinkat("/proc/self/fd/0", dev, "stdin") ||
+        symlinkat("/proc/self/fd/1", dev, "stdout") ||
+        symlinkat("/proc/self/fd/2", dev, "stderr")) return "/dev/fd";
+    struct stat st;
+    if (!fstatat(dev, "pts/ptmx", &st, AT_SYMLINK_NOFOLLOW)) {
+        if (!S_ISCHR(st.st_mode)) { errno = ENODEV; return "/dev/pts/ptmx"; }
+        if (symlinkat("pts/ptmx", dev, "ptmx")) return "/dev/ptmx";
+    } else if (errno != ENOENT || bind_device(dev, "/dev/ptmx", 0)) return "/dev/ptmx";
+    if (!fstatat(dev, "block", &st, AT_SYMLINK_NOFOLLOW)) {
+        errno = EEXIST;
+        return "/dev/block";
+    }
+    if (errno != ENOENT) return "/dev/block";
+    close(dev);
+    return NULL;
+}
+
+static int limit_capabilities(void)
+{
+    const unsigned keep = (1U << CAP_CHOWN) | (1U << CAP_DAC_OVERRIDE) |
+        (1U << CAP_FOWNER) | (1U << CAP_FSETID) | (1U << CAP_KILL) |
+        (1U << CAP_SETGID) | (1U << CAP_SETUID) | (1U << CAP_NET_BIND_SERVICE);
+    /* Probe the running kernel, including capabilities newer than the NDK.
+     * Keep SETPCAP effective until the bounding set is restricted. */
+    for (int cap = 0; ; cap++) {
+        int present = prctl(PR_CAPBSET_READ, cap, 0L, 0L, 0L);
+        if (present < 0) {
+            if (errno == EINVAL && cap > CAP_SETFCAP) break;
+            return -1;
+        }
+        if (present && (cap >= 32 || !(keep & (1U << cap))) &&
+            prctl(PR_CAPBSET_DROP, cap, 0L, 0L, 0L)) return -1;
+    }
+    struct __user_cap_header_struct header = { _LINUX_CAPABILITY_VERSION_3, 0 };
+    struct __user_cap_data_struct data[_LINUX_CAPABILITY_U32S_3] = {0};
+    if (syscall(SYS_capget, &header, data)) return -1;
+    data[0].effective &= keep;
+    data[0].permitted &= keep;
+    data[0].inheritable = 0;
+    memset(&data[1], 0, sizeof(data[1]));
+    return syscall(SYS_capset, &header, data);
+}
+
 static int below(const char *path, const char *base)
 {
     size_t n = strlen(base);
@@ -102,9 +171,16 @@ static const char *start_guest(const char *path, int locked, const PdnOptions *o
     unsigned long safe = MS_NOSUID | MS_NODEV | MS_NOEXEC;
     if (attach(target_fd(root, "proc", 1, 1), "proc", "proc", safe, NULL)) return "/proc";
     if (attach(target_fd(root, "sys", 1, 1), "/sys", NULL, MS_BIND, NULL)) return "/sys";
-    if (attach(target_fd(root, "dev", 1, 1), "/dev", NULL, MS_BIND, NULL)) return "/dev";
-    if (attach(target_fd(root, "dev/pts", 1, 0), "/dev/pts", NULL, MS_BIND, NULL)) return "/dev/pts";
-    if (attach(target_fd(root, "dev/shm", 1, 0), "tmpfs", "tmpfs", safe, "mode=1777")) return "/dev/shm";
+    if (!o->danger) {
+        if (attach(target_fd(root, "sys", 1, 0), NULL, NULL,
+                   MS_BIND | MS_REMOUNT | MS_RDONLY | safe, NULL)) return "/sys (read-only)";
+        const char *failure = minimal_dev(root);
+        if (failure) return failure;
+    } else {
+        if (attach(target_fd(root, "dev", 1, 1), "/dev", NULL, MS_BIND, NULL)) return "/dev";
+        if (attach(target_fd(root, "dev/pts", 1, 0), "/dev/pts", NULL, MS_BIND, NULL)) return "/dev/pts";
+        if (attach(target_fd(root, "dev/shm", 1, 0), "tmpfs", "tmpfs", safe, "mode=1777")) return "/dev/shm";
+    }
     for (int i = 0; i < o->bind_count; i++) {
         if (attach(targets[i], o->binds[i], NULL, MS_BIND, NULL)) return paths[i];
         /* Reopen to refer to the new mount, not the covered inode. */
@@ -116,6 +192,7 @@ static const char *start_guest(const char *path, int locked, const PdnOptions *o
 
     if (fchdir(root) || chroot(".") || chdir("/")) return "chroot";
     close(root);
+    if (!o->danger && limit_capabilities()) return "capabilities";
     if (o->user) {
         unsigned uid, gid;
         gid_t groups[] = {3003, 3004};
@@ -183,3 +260,4 @@ int pdn_chroot(const char *path, int root, const PdnOptions *options, const PdnI
     pdn_events_guest_exit(code, sig);
     return code;
 }
+#endif
