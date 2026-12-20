@@ -27,7 +27,7 @@ pdn login ubuntu
 ```
 
 The default directory remains `$HOME/.local/share/pdn/rootfs`. Commands and
-names ignore ASCII case, including `pdn INSTALL UBUNTU`. All downloads are
+names ignore ASCII case, including `pdn INSTALL UBUNTU`. Built-in downloads are
 ARM64/AArch64 and have a fixed size and SHA256 compiled into the executable.
 
 ### Directory errors in Android shell
@@ -95,10 +95,9 @@ is stopped. Total transfer limits are 90 seconds for Alpine, 10 minutes for
 Ubuntu/Debian and 30 minutes for Arch. If a dated archive is removed upstream,
 update the catalogue; the installer will not silently accept a new checksum.
 
-`--archive PATH` accepts only the exact pinned archive for that distribution
+For built-in distributions, `--archive PATH` accepts only the pinned archive
 and copies it into staging before verification. It cannot be combined with
 `--mirror`. Local installation uses the first listed source's package settings.
-It is not a general importer for arbitrary rootfs archives.
 
 Installation creates DNS configuration with 223.5.5.5 and 1.1.1.1. Alpine's apk
 repositories and Ubuntu's apt repository follow the successful rootfs mirror.
@@ -132,7 +131,7 @@ and device/FIFO entries. Hardlinks become relative symlink aliases because
 Android app domains can prohibit native hardlink creation. Ordinary file
 permissions and sticky bits are preserved; directories receive owner rwx
 access for rootless operation, while setuid/setgid bits and host ownership are
-not restored. A DNS symlink supplied by a distribution is replaced without
+not restored. A DNS symlink supplied by a built-in distribution is replaced without
 following its target. Unpacked data is bounded at 512 MiB for Alpine, 1 GiB for
 Ubuntu/Debian and 4 GiB for Arch; entries and individual file sizes are bounded.
 
@@ -140,6 +139,20 @@ HTTPS certificate and hostname verification remain enabled. Downloads use
 Android's `/system/etc/security/cacerts`; `PDN_CA_BUNDLE` optionally supplies a
 PEM trust file. Host proxy settings follow libcurl behavior. No Android package
 name or service request is needed, and existing installed systems are unchanged.
+
+### Importing a custom rootfs
+
+```text
+pdn install custom --as <name> --archive <path|-> [--sha256 <hex>]
+pdn install custom --as <name> --url <http(s)://...> [--sha256 <hex>]
+```
+
+Import a `.tar`, `.tar.gz` or `.tar.xz` archive from a local file, stdin
+(`--archive -`) or an HTTP/HTTPS URL. Optionally pass `--sha256 <hex>` to
+verify the archive against a 64-digit hexadecimal SHA256 before extraction.
+
+PDN adds DNS configuration and a CA bundle only where missing. It preserves
+existing configuration and package repositories.
 
 ## Named instances, clone and rename
 
@@ -476,7 +489,7 @@ pdn restore workspace-copy - < backup.tar.gz
 pdn backup workspace - > backup.tar.gz.part && mv backup.tar.gz.part backup.tar.gz
 ```
 
-Archives can also pass through pipes. Install still verifies the pinned official size and SHA256; use restore for custom rootfs archives. Stream output cannot be rolled back: remove incomplete output after failure and check each process exit status in pipelines. Path-based backup still refuses overwriting existing files, while Shell redirection itself creates/truncates the destination. Redirect backup stdout away from an interactive terminal. See the [AAR API](pdn-aar-api.en.md) for Android document access.
+Archives can also pass through pipes. For a custom rootfs, use `pdn install custom --as work --archive -`. Stream output cannot be rolled back: remove incomplete output after failure and check each process exit status in pipelines. Path-based backup still refuses overwriting existing files, while Shell redirection itself creates/truncates the destination. Redirect backup stdout away from an interactive terminal. See the [AAR API](pdn-aar-api.en.md) for Android document access.
 
 
 ## Interrupted installation checks and cleanup

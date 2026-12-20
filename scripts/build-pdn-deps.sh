@@ -17,6 +17,7 @@ fetch mbedtls.tar.bz2 https://github.com/Mbed-TLS/mbedtls/releases/download/mbed
 fetch curl.tar.xz https://curl.se/download/curl-8.22.0.tar.xz f7ef3ae8a22e521f289803fe93543eb64c329b58aa73a9e224dfd915a2a5f4f7
 fetch libarchive.tar.xz https://www.libarchive.org/downloads/libarchive-3.8.9.tar.xz 888c934f9d95648ecb9163dc8e23ab80a476ecb81a8f1154704a227b5b676dde
 fetch zlib.tar.gz https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16
+fetch xz-5.8.5.tar.gz https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz 7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789
 prepare() {
     name=$1
     rm -rf "$DEPS/$name-src"
@@ -58,13 +59,25 @@ if [ ! -f "$DEPS/curl.done" ]; then
         && make -C lib -j "${JOBS:-2}" && make -C lib install && make -C include install)
     printf 'done\n' > "$DEPS/curl.done"
 fi
+if [ ! -f "$DEPS/xz-5.8.5.done" ]; then
+    prepare xz xz-5.8.5.tar.gz
+    (cd "$DEPS/xz-src" && ./configure --host=aarch64-linux-android --prefix="$PREFIX" \
+        --disable-shared --enable-static --disable-xz --disable-xzdec --disable-lzmadec \
+        --disable-lzmainfo --disable-scripts --disable-doc --disable-nls --disable-threads \
+        && make -C src/liblzma -j "${JOBS:-2}" && make -C src/liblzma install)
+    rm -f "$DEPS/archive.done"
+    printf 'done\n' > "$DEPS/xz-5.8.5.done"
+fi
 if [ ! -f "$DEPS/archive.done" ]; then
     prepare archive libarchive.tar.xz
     (cd "$DEPS/archive-src" && CPPFLAGS="$CPPFLAGS -I$DEPS/archive-src/contrib/android/include" ./configure --host=aarch64-linux-android --prefix="$PREFIX" \
         --disable-shared --enable-static --disable-bsdtar --disable-bsdcpio --disable-bsdcat --disable-bsdunzip \
-        --without-openssl --without-mbedtls --without-nettle --without-bz2lib --without-lzma \
+        --without-openssl --without-mbedtls --without-nettle --without-bz2lib --with-lzma \
         --without-zstd --without-lz4 --without-libb2 --without-xml2 --without-expat \
-        --without-iconv --disable-acl --disable-xattr && make -j "${JOBS:-2}" && make install)
+        --without-iconv --disable-acl --disable-xattr \
+        && grep -q '^#define HAVE_LIBLZMA 1$' config.h \
+        && grep -q '^#define HAVE_LZMA_H 1$' config.h \
+        && make -j "${JOBS:-2}" && make install)
     printf 'done\n' > "$DEPS/archive.done"
 fi
 mkdir -p "$PREFIX/licenses"
@@ -72,3 +85,4 @@ cp "$DEPS/mbedtls-src/LICENSE" "$PREFIX/licenses/mbedtls.txt"
 cp "$DEPS/curl-src/COPYING" "$PREFIX/licenses/curl.txt"
 cp "$DEPS/archive-src/COPYING" "$PREFIX/licenses/libarchive.txt"
 cp "$DEPS/zlib-src/LICENSE" "$PREFIX/licenses/zlib.txt"
+cp "$DEPS/xz-src/COPYING.0BSD" "$PREFIX/licenses/xz.txt"

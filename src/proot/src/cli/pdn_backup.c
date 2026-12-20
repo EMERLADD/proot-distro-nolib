@@ -283,7 +283,9 @@ static int unpack(int fd, const char *rootpath)
     struct limits limits = {0};
     int status, result = -1;
     if (!in || !out) { problem("out_of_memory", "cannot allocate archive reader"); goto done; }
+    archive_read_support_filter_none(in);
     archive_read_support_filter_gzip(in);
+    archive_read_support_filter_xz(in);
     archive_read_support_format_tar(in);
     archive_write_disk_set_options(out, ARCHIVE_EXTRACT_PERM | ARCHIVE_EXTRACT_TIME |
         ARCHIVE_EXTRACT_SECURE_SYMLINKS | ARCHIVE_EXTRACT_SECURE_NODOTDOT |

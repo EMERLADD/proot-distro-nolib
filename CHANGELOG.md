@@ -2,6 +2,16 @@
 
 简体中文 | [English](CHANGELOG.en.md) · [返回 README](README.md)
 
+## v1.0.1 — 2026-12-21
+
+支持通过 `pdn install custom --as <name> (--archive <path|-> | --url <http(s)://...>) [--sha256 <hex>]` 从本地文件、标准输入或 URL 导入自定义 rootfs。Android SDK 新增 `PdnRuntime.installCustom*` 和 `PdnDocuments.installCustom`。静态链接 `liblzma`（XZ Utils 5.8.5），在 `.tar`、`.tar.gz` 基础上增加 `.tar.xz` 支持。
+
+Android 14 及以上优先使用 Conscrypt CA 证书库。修复嵌套 BusyBox/toybox 分派绕过执行规则的问题，用 `lstat` 检查 `.pdn-tmp`。`/dev/full` 支持 flags 为零的 `preadv2`、`pwritev2`，并正确处理 ARM64 带标签指针。`restore` 和 `clone` 中断后可恢复暂存目录。
+
+修复排队中的 `PdnTask` 取消后等待卡住的问题。`PdnTerminalSession.close()` 使用统一的单调时钟截止时间。`ptyjni` 隔离子进程的文件描述符和信号状态，向整个进程组发送信号。
+
+AAR 内置供应用使用的 R8 规则，CI 打包 Release AAR，源码包排除旧版 `jniLibs` 二进制文件。
+
 ## v1.0.0 — 2026-10-13
 
 首个正式版，整合免 root Linux 发行版管理、原始 ELF、AAR 和直接 `.so` 接入，保留完整 PTY 终端及 Java/Kotlin API。

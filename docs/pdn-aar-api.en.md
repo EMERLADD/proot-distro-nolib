@@ -6,7 +6,7 @@ The AAR packages PDN's native components and provides configuration objects, asy
 
 ## Artifacts and layout
 
-Use `implementation("io.github.emerladd:pdn-engine:1.0.0")` through Maven Central; the Kotlin standard library is transitive. See [App integration](android-embedding.en.md) for repository configuration. The filenames below apply to local AAR and direct ELF integration.
+Use `implementation("io.github.emerladd:pdn-engine:1.0.1")` through Maven Central; the Kotlin standard library is transitive. See [App integration](android-embedding.en.md) for repository configuration. The filenames below apply to local AAR and direct ELF integration.
 
 | File | Contents |
 | --- | --- |
@@ -201,6 +201,8 @@ Like `install()`, this returns a ProcessBuilder for execution through the existi
 
 Metadata lives in `.pdn-instance` inside the rootfs. Installation publishes only after writing metadata in the staging directory. Restore preserves known source versions and digests and generates a new ID, name, and timestamp. Invalid metadata makes `list --json` return `instance_metadata_invalid` without partial JSON. A metadata write failure returns `instance_metadata_failed` and rolls back the staging directory. The guest can edit metadata, so it must not be treated as a security identity or authorization record.
 
+For custom rootfs archives, `PdnRuntime` returns a `ProcessBuilder` from `installCustomArchive(alias, file)`, `installCustomUrl(alias, url)` or `installCustomFromStdin(alias)`. Each accepts an optional final `sha256` string (64 hexadecimal digits).
+
 ## Clone and rename
 
 ```kotlin
@@ -252,7 +254,7 @@ PdnTask task = operations.start(pdn.clearCache("alpine"), listener);
 
 ## Android document picker, descriptors and streams
 
-`pdn.documents()` provides synchronous `install`, `installAs`, `restore` and `backup` methods for Java/Kotlin. Inputs accept `InputStream`, `ParcelFileDescriptor`, or a `ContentResolver` plus `Uri`. Backup accepts an `OutputStream`, descriptor, or resolver plus URI. The host opens `ACTION_OPEN_DOCUMENT` for input and `ACTION_CREATE_DOCUMENT` for a new backup, retaining appropriate URI access. PDN does not launch the picker UI.
+`pdn.documents()` provides synchronous `install`, `installAs`, `installCustom`, `restore` and `backup` methods for Java/Kotlin. Inputs accept `InputStream`, `ParcelFileDescriptor`, or a `ContentResolver` plus `Uri`. Backup accepts an `OutputStream`, descriptor, or resolver plus URI. The host opens `ACTION_OPEN_DOCUMENT` for input and `ACTION_CREATE_DOCUMENT` for a new backup, retaining appropriate URI access. PDN does not launch the picker UI.
 
 ```java
 PdnDocuments documents = pdn.documents();
@@ -271,7 +273,7 @@ try (ParcelFileDescriptor fd = resolver.openFileDescriptor(inputUri, "r")) {
 
 Descriptors are duplicated and only the duplicate is closed; both share the current offset. Caller-supplied streams remain open, while URI streams are owned by the SDK. Transfer starts at the current position. Keep resources valid and avoid concurrent access. Thread interruption cancels transfer/native execution, but a provider ignoring interrupts may block cancellation until it returns. These methods do not return `PdnTask`.
 
-Input is staged in private cache before native processing. Install still checks the pinned distribution size and SHA256; use `restore` for custom rootfs archives. Backup completes a private archive before opening a URI destination. Reserve extra private cache space for a complete archive. Staging is removed on completion, failure and handled interruption; SIGKILL/power-loss recovery is not implemented.
+Input is staged in private cache before native processing. For all three input types, `installCustom(alias, input, listener)` accepts an optional `sha256` before `listener`. For a URI, pass `resolver, uri` in place of `input`. Backup completes a private archive before opening a URI destination. Reserve extra private cache space for a complete archive. Staging is removed on completion, failure and handled interruption; SIGKILL/power-loss recovery is not implemented.
 
 `host_document_io_failed` covers document access, provider, storage and stream failures. Failed or interrupted export may leave a partial output document; cross-provider transactional rollback is unavailable. Create a new output document and delete incomplete output before retrying. Shared storage/SD cards can hold archives and backups, but this does not make them suitable rootfs installation locations.
 

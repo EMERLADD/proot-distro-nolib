@@ -6,7 +6,7 @@ AAR 仅打包 PDN 所需原生组件，保留配置对象、异步任务、独�
 
 ## 产物与目录
 
-可通过 Maven Central 使用 `implementation("io.github.emerladd:pdn-engine:1.0.0")`，Kotlin 标准库自动传递；完整仓库配置见 [App 接入教程](android-embedding.md)。下面的文件名用于本地 AAR 和直接 ELF 接入。
+可通过 Maven Central 使用 `implementation("io.github.emerladd:pdn-engine:1.0.1")`，Kotlin 标准库自动传递；完整仓库配置见 [App 接入教程](android-embedding.md)。下面的文件名用于本地 AAR 和直接 ELF 接入。
 
 | 文件 | 内容 |
 | --- | --- |
@@ -201,6 +201,8 @@ ProcessBuilder offline = pdn.installAs("alpine", "ai-node", null, archiveFile);
 
 元数据保存在 rootfs 的 `.pdn-instance`。安装在暂存目录写完后才发布；恢复保留可知的来源版本和摘要，生成新 ID、名称与时间。结构损坏时 `list --json` 返回 `instance_metadata_invalid`，不输出半截 JSON；元数据写入失败返回 `instance_metadata_failed` 并回滚暂存目录。元数据可被 guest 修改，不能作为安全身份或授权依据。
 
+导入自定义 rootfs 时，`PdnRuntime` 提供 `installCustomArchive(alias, file)`、`installCustomUrl(alias, url)` 和 `installCustomFromStdin(alias)`，均返回 `ProcessBuilder`。可在末尾传入 `sha256` 字符串（64 位十六进制值）。
+
 ## 复制和重命名
 
 ```kotlin
@@ -252,7 +254,7 @@ PdnTask task = operations.start(pdn.clearCache("alpine"), listener);
 
 ## 系统文件选择器、FD 与流
 
-`pdn.documents()` 提供同步的 `install`、`installAs`、`restore`、`backup`。输入可为 `InputStream`、`ParcelFileDescriptor`，或 `ContentResolver` 与 `Uri`；备份输出可为 `OutputStream`、文件描述符，或 resolver 与 URI。Java/Kotlin 均可调用。宿主使用 `ACTION_OPEN_DOCUMENT` 选择压缩包、`ACTION_CREATE_DOCUMENT` 新建备份文档，并保留所需 URI 读写授权。PDN 不负责打开选择器界面。
+`pdn.documents()` 提供同步的 `install`、`installAs`、`installCustom`、`restore`、`backup`。输入可为 `InputStream`、`ParcelFileDescriptor`，或 `ContentResolver` 与 `Uri`；备份输出可为 `OutputStream`、文件描述符，或 resolver 与 URI。Java/Kotlin 均可调用。宿主使用 `ACTION_OPEN_DOCUMENT` 选择压缩包、`ACTION_CREATE_DOCUMENT` 新建备份文档，并保留所需 URI 读写授权。PDN 不负责打开选择器界面。
 
 ```java
 PdnDocuments documents = pdn.documents();
@@ -271,7 +273,7 @@ try (ParcelFileDescriptor fd = resolver.openFileDescriptor(inputUri, "r")) {
 
 FD 会被复制，SDK 关闭副本，不关闭传入 FD；副本与原 FD 共享当前位置。调用方提供的流不会被关闭，URI 打开的流由 SDK 关闭。传输从当前位置开始；流与 FD 必须保持有效，避免并发读写。线程中断可取消传输和原生操作，但文档提供者若阻塞且忽略中断，取消需等待它返回；这些接口不返回 `PdnTask`。
 
-输入先保存到宿主私有缓存的临时目录，再交给原生接口。安装仍验证固定发行版大小与 SHA256；任意自带 rootfs 包应使用 `restore`。备份先生成完整私有归档，成功后才打开 URI 输出并复制。需预留完整归档大小的额外私有缓存空间，正常完成、失败和可处理取消后清理暂存；进程被强杀或掉电后的遗留恢复暂未实现。
+输入先保存到宿主私有缓存的临时目录，再交给原生接口。三种输入均支持 `installCustom(alias, input, listener)`，可在 `listener` 前传入 `sha256`。使用 URI 时，将 `input` 换成 `resolver, uri`。备份先生成完整私有归档，成功后才打开 URI 输出并复制。需预留完整归档大小的额外私有缓存空间，正常完成、失败和可处理取消后清理暂存；进程被强杀或掉电后的遗留恢复暂未实现。
 
 `host_document_io_failed` 表示文档权限、提供者、存储空间或流读写失败。输出文档可能在导出失败后留有部分内容，无法保证跨提供者事务回滚；选择新文档保存，失败后删除不完整文件再重试。线程中断后同样检查输出文档。共享存储／SD 卡可以存放压缩包和备份，这不表示它们适合作为 Linux rootfs 安装目录。
 

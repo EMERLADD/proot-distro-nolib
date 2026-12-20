@@ -6,7 +6,7 @@
 
 面向 ARM64 Android 的免 root Linux 发行版管理器与可嵌入 SDK。无需 Termux，即可运行 Debian、Ubuntu、Alpine 和 Arch。
 
-[![Maven Central](https://img.shields.io/badge/Maven_Central-1.0.0-0969da)](https://central.sonatype.com/artifact/io.github.emerladd/pdn-engine/1.0.0)
+[![Maven Central](https://img.shields.io/badge/Maven_Central-1.0.1-0969da)](https://central.sonatype.com/artifact/io.github.emerladd/pdn-engine/1.0.1)
 
 ## 快速开始
 
@@ -107,7 +107,7 @@ AAR 包含 Java/Kotlin 接口，以及 PDN、配套加载器和 PTY JNI 三个�
 
 ```kotlin
 dependencies {
-    implementation("io.github.emerladd:pdn-engine:1.0.0")
+    implementation("io.github.emerladd:pdn-engine:1.0.1")
 }
 ```
 
@@ -167,7 +167,7 @@ PdnTask task = operations.start(pdn.install("alpine"), listener);
 
 项目基于 [oonid/pr](https://github.com/oonid/pr)，保留其 Android PRoot 适配和原作者信息。引擎来自 [PRoot](https://github.com/proot-me/proot) / [Termux PRoot](https://github.com/termux/proot)，使用方式参考 [proot-distro](https://github.com/termux/proot-distro)。
 
-构建使用 [talloc / Samba](https://www.samba.org/)、[curl](https://curl.se/)、[Mbed TLS](https://github.com/Mbed-TLS/mbedtls)、[libarchive](https://www.libarchive.org/) 和 [zlib](https://zlib.net/)。引擎沿用 GPL-2.0-or-later，talloc 为 LGPL-3.0-or-later；各组件范围见 [LICENSE](LICENSE) 和发布包中的许可材料，不能统一声明为 MIT。
+构建使用 [talloc / Samba](https://www.samba.org/)、[curl](https://curl.se/)、[Mbed TLS](https://github.com/Mbed-TLS/mbedtls)、[libarchive](https://www.libarchive.org/)、[zlib](https://zlib.net/) 和 [XZ Utils](https://tukaani.org/xz/)（`liblzma`，0BSD）。引擎沿用 GPL-2.0-or-later，talloc 为 LGPL-3.0-or-later；各组件范围见 [LICENSE](LICENSE) 和发布包中的许可材料，不能统一声明为 MIT。
 
 转发二进制时同时保留对应源码、第三方许可证和构建信息。详见[发布材料](docs/pdn-build-and-release.md)。
 
@@ -191,7 +191,7 @@ PdnTask task = operations.start(pdn.install("alpine"), listener);
 - **运行平台**：当前提供 ARM64 Android；不提供跨架构模拟，也不能保证所有 ROM、App 或权限环境可运行。
 - **权限和隔离**：PRoot 不提供真实 root，也不是安全隔离边界。Shizuku/shell 权限同样受 Android 限制；Linux 内的独立 adb 客户端不在这里描述的调试链路支持范围。
 - **系统调用兼容性**：原始 ELF 根据宿主已有的 seccomp 过滤器及查询结果选择追踪路径；已有过滤器、查询失败或显式禁用时使用完整追踪。普通 App 与 AAR 使用兼容策略。
-- **发行版来源**：只支持内置的固定归档；离线安装也需要匹配校验值。暂不支持通用 OCI/Docker 镜像导入和自动镜像测速。
+- **发行版来源**：支持内置的固定归档，也可从本地文件、标准输入或 HTTP/HTTPS URL 导入自定义 rootfs（`.tar`、`.tar.gz`、`.tar.xz`）。暂不支持通用 OCI/Docker 镜像导入和自动镜像测速。
 - **界面与后台**：AAR 提供终端会话能力，不附带终端渲染控件或完整桌面；没有自动后台会话服务。使用 Shizuku 入口时应保持宿主前台。
 - **发布与更新**：设备本地自动拉源码、打补丁并更新 PRoot 的高级功能尚未实现。
 - **旧 pr 接口**：AAR 不包含旧 pr 原生组件；保留的兼容类中，依赖旧 pr-cli 的方法不能只靠 PDN AAR 运行。

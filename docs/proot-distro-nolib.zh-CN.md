@@ -96,7 +96,7 @@ pdn install alpine --archive /sdcard/alpine-minirootfs-3.24.2-aarch64.tar.gz
 
 没有自动后台重试，暂不使用 ETag / If-Range。可用 `pdn cache list` 查询占用，使用 `pdn cache clear --yes` 清理残片。
 
-连接超时为 8 秒，连续 30 秒低于 1 KiB/s 会停止传输；总传输上限为 Alpine 90 秒、Ubuntu/Debian 10 分钟、Arch 30 分钟。`--archive` 先复制到暂存目录再核验，必须匹配固定归档，不能与 `--mirror` 同时使用。
+连接超时为 8 秒，连续 30 秒低于 1 KiB/s 会停止传输；总传输上限为 Alpine 90 秒、Ubuntu/Debian 10 分钟、Arch 30 分钟。安装内置发行版时，`--archive` 先复制到暂存目录再核验，必须匹配固定归档，不能与 `--mirror` 同时使用。
 
 安装配置 DNS 为 223.5.5.5 与 1.1.1.1。Alpine/Ubuntu 的软件仓库跟随成功镜像，离线安装采用第一个来源的设置；Debian 使用官方与 security 仓库，并去掉容器专用 `docker-clean` 钩子。Ubuntu/Debian 缺少 CA bundle 时从 Android 证书或 `PDN_CA_BUNDLE` 初始化，并为 PRoot 配置 apt。包签名校验保持启用。
 
@@ -107,6 +107,15 @@ Arch 设置 pacman 镜像顺序，关闭 PRoot 内不可用的 pacman 文件系�
 解压拒绝绝对路径、目录逃逸、通过软链接写入以及设备/FIFO 条目。硬链接转换为相对软链接别名；保留普通权限和 sticky bit，确保目录所有者 rwx，去掉 setuid/setgid，不恢复宿主所有权。解压数据上限为 Alpine 512 MiB、Ubuntu/Debian 1 GiB、Arch 4 GiB，并限制条目与单文件大小。
 
 下载启用 HTTPS 证书与主机名校验，默认使用 Android `/system/etc/security/cacerts`；代理环境按 libcurl 规则处理。VPN 或 Android 系统代理不等于自动提供 Linux 内的代理环境，参见[常见问题](pdn-faq.md)。
+
+### 导入自定义 rootfs
+
+```text
+pdn install custom --as <name> --archive <path|-> [--sha256 <hex>]
+pdn install custom --as <name> --url <http(s)://...> [--sha256 <hex>]
+```
+
+可从本地文件、标准输入（`--archive -`）或 HTTP/HTTPS URL 导入。PDN 仅补齐缺失的 DNS 配置和 CA 证书包，保留已有文件和软件源设置。支持 `.tar`、`.tar.gz` 和 `.tar.xz`。可选参数 `--sha256 <hex>` 用于在解压前校验归档的 SHA256（64 位十六进制值）。
 
 ## 实例名称与元数据
 
@@ -291,7 +300,7 @@ pdn restore workspace-copy - < backup.tar.gz
 pdn backup workspace - > backup.tar.gz.part && mv backup.tar.gz.part backup.tar.gz
 ```
 
-也可通过管道传递归档。安装仍校验官方固定大小与 SHA256，任意自带 rootfs 使用 restore。流输出不能回滚：失败时删除不完整的输出文件，管道脚本还应检查各进程退出码。原来的文件路径接口保持不覆盖既有备份的行为；Shell 重定向本身会创建或截断目标文件。备份 stdout 不应直接输出到交互终端。Android 系统选择器接入见 [AAR API](pdn-aar-api.md)。
+也可通过管道传递归档。自定义 rootfs 可用 `pdn install custom --as work --archive -` 导入。流输出不能回滚：失败时删除不完整的输出文件，管道脚本还应检查各进程退出码。原来的文件路径接口保持不覆盖既有备份的行为；Shell 重定向本身会创建或截断目标文件。备份 stdout 不应直接输出到交互终端。Android 系统选择器接入见 [AAR API](pdn-aar-api.md)。
 
 
 ## 中断安装检查与清理

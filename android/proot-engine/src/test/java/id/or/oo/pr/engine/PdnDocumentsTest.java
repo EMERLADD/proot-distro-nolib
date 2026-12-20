@@ -59,6 +59,32 @@ public class PdnDocumentsTest {
         assertTrue(documents.restore("restored", new ByteArrayInputStream(new byte[]{1, 2, 3}), listener).isSuccess());
         assertEquals(3, calls.get()); assertEquals(3, completions.get()); assertEquals(3, output.get());
     }
+    @Test public void customImportsStageBytesAndForwardOptionalChecksum() throws Exception {
+        PdnRuntime runtime = runtime();
+        PdnResult success = result(true);
+        String digest = "ab".repeat(32);
+        AtomicInteger calls = new AtomicInteger();
+        PdnDocuments documents = new PdnDocuments(runtime, (builder, listener) -> {
+            java.util.List<String> args = builder.command();
+            assertEquals(java.util.Arrays.asList("install", "custom", "--as", "work", "--archive"), args.subList(1, 6));
+            assertArrayEquals(new byte[]{1, 2}, Files.readAllBytes(new File(args.get(6)).toPath()));
+            if (calls.getAndIncrement() == 0) assertEquals(7, args.size());
+            else assertEquals(java.util.Arrays.asList("--sha256", digest), args.subList(7, args.size()));
+            return success;
+        });
+        PdnListener listener = new PdnListener() {
+            public void onComplete(PdnResult result) { clean(runtime); }
+        };
+        ByteArrayInputStream input = new ByteArrayInputStream(new byte[]{1, 2}) {
+            public void close() { fail("Caller owns input"); }
+        };
+        assertThrows(IllegalArgumentException.class, () -> documents.installCustom("work", input, "bad", listener));
+        clean(runtime);
+        assertSame(success, documents.installCustom("work", input, listener));
+        input.reset();
+        assertSame(success, documents.installCustom("work", input, digest, listener));
+        assertEquals(2, calls.get());
+    }
     @Test public void exportWritesCompletedBackupAndKeepsCallerStreamOpen() throws Exception {
         PdnRuntime runtime = runtime();
         PdnResult success = result(true);

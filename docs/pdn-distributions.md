@@ -65,7 +65,7 @@ pdn install ubuntu --mirror tuna
 pdn install alpine --archive /路径/对应固定版本的rootfs.tar.gz
 ```
 
-指定镜像后只使用该源。下载检查内置的固定文件大小和 SHA256，通过后才解压，不会自动改用未经校验的 `latest` 包。`install --archive` 也必须匹配内置版本的校验值，不是任意归档导入。具体来源和校验值见 [rootfs 来源目录](pdn-rootfs-sources.zh-CN.md)。
+指定镜像后只使用该源。下载检查内置的固定文件大小和 SHA256，通过后才解压，不会自动改用未经校验的 `latest` 包。从本地归档安装内置发行版也必须匹配相应版本的校验值。具体来源和校验值见 [rootfs 来源目录](pdn-rootfs-sources.zh-CN.md)。
 
 在线下载中断或通过 Ctrl+C / SIGTERM 取消后，保持相同 rootfs 管理目录并重复同一安装操作，会自动尝试续传。下载缓存位于所选 `PDN_ROOTFS_DIR/.pdn-downloads`，以固定 SHA256 和镜像 URL 的摘要为键；只有完全相同的镜像 URL 才会复用，切换来源不会拼接不同镜像的字节。传输错误或可处理取消保留已下载内容，普通解压暂存目录仍会清理。下载进度包含已有缓存字节。
 
@@ -74,6 +74,16 @@ pdn install alpine --archive /路径/对应固定版本的rootfs.tar.gz
 没有自动后台重试，暂不使用 ETag / If-Range。可用 `pdn cache list` 查询占用，使用 `pdn cache clear --yes` 清理残片。
 
 目前没有镜像延迟测速排名。Arch 压缩包约 791 MiB，安装时请预留数 GiB 空间。Kotlin 可以通过 `pdn.install("alpine", mirror = "official")` 生成操作；它返回 `ProcessBuilder`，还需启动或交给异步任务接口。
+
+### 导入自定义 rootfs
+
+```sh
+pdn install custom --as local --archive ./rootfs.tar
+pdn install custom --as work --archive - < rootfs.tar.gz
+pdn install custom --as remote --url https://example.org/rootfs.tar.xz
+```
+
+可从本地文件、标准输入（`-`）或 HTTP/HTTPS URL 导入。支持 `.tar`、`.tar.gz` 和 `.tar.xz`。可选参数 `--sha256 <hex>` 用于在解压前校验归档的 SHA256（64 位十六进制值）。
 
 ## 执行、挂载与默认配置
 
@@ -184,7 +194,7 @@ pdn restore workspace-copy - < backup.tar.gz
 pdn backup workspace - > backup.tar.gz.part && mv backup.tar.gz.part backup.tar.gz
 ```
 
-也可通过管道传递归档。安装仍校验官方固定大小与 SHA256，任意自带 rootfs 使用 restore。流输出不能回滚：失败时删除不完整的输出文件，管道脚本还应检查各进程退出码。原来的文件路径接口保持不覆盖既有备份的行为；Shell 重定向本身会创建或截断目标文件。备份 stdout 不应直接输出到交互终端。Android 系统选择器接入见 [AAR API](pdn-aar-api.md)。
+也可通过管道传递归档。自定义 rootfs 可用 `pdn install custom --as work --archive -` 导入。流输出不能回滚：失败时删除不完整的输出文件，管道脚本还应检查各进程退出码。原来的文件路径接口保持不覆盖既有备份的行为；Shell 重定向本身会创建或截断目标文件。备份 stdout 不应直接输出到交互终端。Android 系统选择器接入见 [AAR API](pdn-aar-api.md)。
 
 
 ## 中断安装检查与清理

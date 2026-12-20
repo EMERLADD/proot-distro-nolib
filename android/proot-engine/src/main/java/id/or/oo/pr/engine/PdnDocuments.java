@@ -31,6 +31,12 @@ public final class PdnDocuments {
     public PdnResult installAs(String distro, String name, InputStream input, PdnListener listener) throws IOException, InterruptedException {
         return importing(input, file -> runtime.installAs(distro, name, null, file), listener);
     }
+    public PdnResult installCustom(String alias, InputStream input, PdnListener listener) throws IOException, InterruptedException {
+        return installCustom(alias, input, null, listener);
+    }
+    public PdnResult installCustom(String alias, InputStream input, String sha256, PdnListener listener) throws IOException, InterruptedException {
+        return importing(input, file -> runtime.installCustomArchive(alias, file, sha256), listener);
+    }
     public PdnResult restore(String name, InputStream input, PdnListener listener) throws IOException, InterruptedException {
         return importing(input, file -> runtime.restore(name, file), listener);
     }
@@ -63,6 +69,12 @@ public final class PdnDocuments {
     public PdnResult installAs(String distro, String name, ContentResolver resolver, Uri uri, PdnListener listener) throws IOException, InterruptedException {
         try (InputStream input = input(resolver, uri)) { return installAs(distro, name, input, listener); }
     }
+    public PdnResult installCustom(String alias, ContentResolver resolver, Uri uri, PdnListener listener) throws IOException, InterruptedException {
+        return installCustom(alias, resolver, uri, null, listener);
+    }
+    public PdnResult installCustom(String alias, ContentResolver resolver, Uri uri, String sha256, PdnListener listener) throws IOException, InterruptedException {
+        try (InputStream input = input(resolver, uri)) { return installCustom(alias, input, sha256, listener); }
+    }
     public PdnResult restore(String name, ContentResolver resolver, Uri uri, PdnListener listener) throws IOException, InterruptedException {
         try (InputStream input = input(resolver, uri)) { return restore(name, input, listener); }
     }
@@ -76,6 +88,12 @@ public final class PdnDocuments {
     }
     public PdnResult installAs(String distro, String name, ParcelFileDescriptor descriptor, PdnListener listener) throws IOException, InterruptedException {
         try (InputStream input = descriptorInput(descriptor)) { return installAs(distro, name, input, listener); }
+    }
+    public PdnResult installCustom(String alias, ParcelFileDescriptor descriptor, PdnListener listener) throws IOException, InterruptedException {
+        return installCustom(alias, descriptor, null, listener);
+    }
+    public PdnResult installCustom(String alias, ParcelFileDescriptor descriptor, String sha256, PdnListener listener) throws IOException, InterruptedException {
+        try (InputStream input = descriptorInput(descriptor)) { return installCustom(alias, input, sha256, listener); }
     }
     public PdnResult restore(String name, ParcelFileDescriptor descriptor, PdnListener listener) throws IOException, InterruptedException {
         try (InputStream input = descriptorInput(descriptor)) { return restore(name, input, listener); }

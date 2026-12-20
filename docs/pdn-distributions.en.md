@@ -65,7 +65,7 @@ pdn install ubuntu --mirror tuna
 pdn install alpine --archive /path/to/matching-pinned-rootfs.tar.gz
 ```
 
-An explicit mirror selects only that source. Downloads must match the pinned size and SHA256 before extraction; PDN does not switch to an unchecked `latest` archive. `install --archive` also requires the built-in version's checksums and does not import arbitrary archives. See the [rootfs source catalog](pdn-rootfs-sources.md).
+An explicit mirror selects only that source. Downloads must match the pinned size and SHA256 before extraction; PDN does not switch to an unchecked `latest` archive. Local archives for built-in distributions must match the same checksums. See the [rootfs source catalog](pdn-rootfs-sources.md).
 
 After an online download is interrupted or cancelled with Ctrl+C / SIGTERM, repeat the same installation with the same rootfs management directory to automatically attempt resuming. The cache is stored in the selected `PDN_ROOTFS_DIR/.pdn-downloads`, keyed by the pinned SHA256 and a digest of the mirror URL. Only the exact same mirror URL reuses those bytes; switching sources never appends bytes from different mirrors. Transport errors and handled cancellation retain downloaded bytes, while ordinary extraction staging is still cleaned. Download progress includes cached bytes.
 
@@ -74,6 +74,16 @@ Resuming uses HTTP Range and validates the response range against the pinned tot
 There is no automatic background retry or ETag / If-Range support. Use `pdn cache clear --yes` to reclaim download-cache space.
 
 Mirror latency ranking is not implemented. The Arch archive is about 791 MiB; reserve several GiB for installation. Kotlin can prepare an operation with `pdn.install("alpine", mirror = "official")`; it returns a `ProcessBuilder` that must be started or passed to the asynchronous task API.
+
+### Importing a custom rootfs
+
+```sh
+pdn install custom --as local --archive ./rootfs.tar
+pdn install custom --as work --archive - < rootfs.tar.gz
+pdn install custom --as remote --url https://example.org/rootfs.tar.xz
+```
+
+Choose a local file, stdin (`-`) or an HTTP/HTTPS URL. Supported formats are `.tar`, `.tar.gz` and `.tar.xz`. Add `--sha256 <hex>` to verify the archive against a 64-digit hexadecimal SHA256 before extraction.
 
 ## Commands, binds and saved configuration
 
@@ -184,7 +194,7 @@ pdn restore workspace-copy - < backup.tar.gz
 pdn backup workspace - > backup.tar.gz.part && mv backup.tar.gz.part backup.tar.gz
 ```
 
-Archives can also pass through pipes. Install still verifies the pinned official size and SHA256; use restore for custom rootfs archives. Stream output cannot be rolled back: remove incomplete output after failure and check each process exit status in pipelines. Path-based backup still refuses overwriting existing files, while Shell redirection itself creates/truncates the destination. Redirect backup stdout away from an interactive terminal. See the [AAR API](pdn-aar-api.en.md) for Android document access.
+Archives can also pass through pipes. For a custom rootfs, use `pdn install custom --as work --archive -`. Stream output cannot be rolled back: remove incomplete output after failure and check each process exit status in pipelines. Path-based backup still refuses overwriting existing files, while Shell redirection itself creates/truncates the destination. Redirect backup stdout away from an interactive terminal. See the [AAR API](pdn-aar-api.en.md) for Android document access.
 
 
 ## Interrupted installation checks and cleanup

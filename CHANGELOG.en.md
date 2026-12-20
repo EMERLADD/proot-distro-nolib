@@ -2,6 +2,16 @@
 
 [简体中文](CHANGELOG.md) | English · [README](README.en.md)
 
+## v1.0.1 — 2026-12-21
+
+Import a custom rootfs from a file, stdin or a URL with `pdn install custom --as <name> (--archive <path|-> | --url <http(s)://...>) [--sha256 <hex>]`. Android adds `PdnRuntime.installCustom*` and `PdnDocuments.installCustom`. Statically linked `liblzma` (XZ Utils 5.8.5) adds `.tar.xz` support alongside `.tar` and `.tar.gz`.
+
+Prefer the Conscrypt CA store on Android 14+. Close an execution policy bypass through nested BusyBox/toybox dispatch and check `.pdn-tmp` with `lstat`. Handle zero-flag `preadv2` and `pwritev2` calls and ARM64 tagged pointers for `/dev/full`. Recover staging directories after `restore` or `clone` crashes.
+
+Prevent hangs when cancelling a queued `PdnTask`. Use a single monotonic deadline in `PdnTerminalSession.close()`. Isolate child file descriptors and signal state in `ptyjni` and send signals to the whole process group.
+
+Include consumer R8 rules in the AAR, package the Release AAR in CI and exclude legacy `jniLibs` binaries from source archives.
+
 ## v1.0.0 — 2026-10-13
 
 First stable release, combining rootless Linux distribution management, original ELF, AAR and direct `.so` integration with complete PTY sessions and Java/Kotlin APIs.

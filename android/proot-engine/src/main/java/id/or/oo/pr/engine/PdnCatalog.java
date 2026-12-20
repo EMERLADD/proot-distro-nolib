@@ -95,6 +95,7 @@ public final class PdnCatalog {
         String distro = nullableString(object, "distro");
         String distroVersion = nullableString(object, "distro_version");
         String sourceUrl = nullableString(object, "source_url");
+        if ("custom".equals(distro) && source.equals("archive") && "".equals(sourceUrl)) sourceUrl = null;
         String sha256 = nullableString(object, "sha256");
         long createdAt = number(object, "created_at");
         if (version != 1 || !id.matches("[0-9a-f]{32}") || !name.equals(rowName)

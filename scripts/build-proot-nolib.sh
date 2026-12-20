@@ -50,7 +50,7 @@ make -C "$WORK_DIR/src" -j"${JOBS:-2}" \
     PDN_WITH_INSTALL=1 CC="$CC $CC_FLAGS" AR="$AR" STRIP="$STRIP" \
     OBJCOPY="$OBJCOPY" OBJDUMP="$OBJDUMP" GIT=true \
     CFLAGS="-Wall -Wextra -O2 -I$TALLOC_SRC -I$PDN_DEPS/include ${EXTRA_CFLAGS:-}" \
-    LDFLAGS="-L$WORK_DIR -ltalloc -L$PDN_DEPS/lib -lcurl -larchive -lmbedtls -lmbedx509 -lmbedcrypto -lz -Wl,-z,noexecstack,-z,max-page-size=16384 ${EXTRA_LDFLAGS:-}" \
+    LDFLAGS="-L$WORK_DIR -ltalloc -L$PDN_DEPS/lib -lcurl -larchive -llzma -lmbedtls -lmbedx509 -lmbedcrypto -lz -Wl,-z,noexecstack,-z,max-page-size=16384 ${EXTRA_LDFLAGS:-}" \
     proot
 
 cp "$WORK_DIR/src/proot" "$OUT_DIR/proot-distro-nolib.debug"

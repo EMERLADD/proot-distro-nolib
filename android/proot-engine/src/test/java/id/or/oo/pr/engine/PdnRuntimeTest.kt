@@ -228,6 +228,43 @@ class PdnRuntimeTest {
         }
     }
 
+    @Test fun customInstallsPreserveSourcesAndOptionalDigest() {
+        val host = host()
+        binaries(host)
+        val runtime = PdnRuntime(host)
+        val prefix = listOf("install", "custom", "--as", "_work.1")
+        val archive = File("my archive.tar.xz")
+        val digest = "aB09".repeat(16)
+        val checksum = listOf("--sha256", digest)
+        assertEquals(runtime.command(prefix + listOf("--archive", archive.absolutePath) + checksum),
+            runtime.installCustomArchive("_work.1", archive, digest).command())
+        for (url in listOf("http://example.org/a", "https://example.org/a?x=1&b=2")) {
+            val args = prefix + listOf("--url", url)
+            assertEquals(runtime.command(args), runtime.installCustomUrl("_work.1", url).command())
+            assertEquals(runtime.command(args + checksum), runtime.installCustomUrl("_work.1", url, digest).command())
+        }
+        val stdin = prefix + listOf("--archive", "-")
+        assertEquals(runtime.command(stdin), runtime.installCustomFromStdin("_work.1").command())
+        assertEquals(runtime.command(stdin + checksum), runtime.installCustomFromStdin("_work.1", digest).command())
+    }
+
+    @Test fun customInstallsValidateBeforeHostPreparation() {
+        val runtime = PdnRuntime(host())
+        for (alias in listOf("../work", "--help", "a".repeat(129))) {
+            assertThrows(IllegalArgumentException::class.java) { runtime.installCustomFromStdin(alias) }
+        }
+        for (path in listOf("", "  ", "bad\u0000path")) {
+            assertThrows(IllegalArgumentException::class.java) { runtime.installCustomArchive("work", File(path)) }
+        }
+        for (url in listOf("ftp://host", "https://", "http:///path", "https://?q", "http://a b",
+                "https://host\r\n", "https://host\u007f", "http://host\u0085")) {
+            assertThrows(IllegalArgumentException::class.java) { runtime.installCustomUrl("work", url) }
+        }
+        for (digest in listOf("", "a".repeat(63), "a".repeat(65), "g".repeat(64))) {
+            assertThrows(IllegalArgumentException::class.java) { runtime.installCustomFromStdin("work", digest) }
+        }
+    }
+
     @Test fun cloneAndRenameBuildIndependentLiteralCommands() {
         val host = host()
         binaries(host)

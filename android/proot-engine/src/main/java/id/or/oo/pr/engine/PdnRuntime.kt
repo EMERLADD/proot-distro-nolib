@@ -128,6 +128,33 @@ class PdnRuntime @JvmOverloads constructor(
         return processBuilder(args)
     }
 
+    @JvmOverloads
+    fun installCustomArchive(alias: String, archive: File, sha256: String? = null): ProcessBuilder {
+        require(archive.path.isNotBlank()) { "An archive path is required" }
+        return installCustom(alias, "--archive", archive.absolutePath, sha256)
+    }
+
+    @JvmOverloads
+    fun installCustomUrl(alias: String, url: String, sha256: String? = null): ProcessBuilder {
+        require((url.startsWith("http://") || url.startsWith("https://")) &&
+            url.substringAfter("://").firstOrNull()?.let { it !in "/?#" } == true &&
+            url.none { it.isISOControl() || it.isWhitespace() }) { "Invalid custom rootfs URL" }
+        return installCustom(alias, "--url", url, sha256)
+    }
+
+    @JvmOverloads
+    fun installCustomFromStdin(alias: String, sha256: String? = null): ProcessBuilder =
+        installCustom(alias, "--archive", "-", sha256)
+
+    private fun installCustom(alias: String, option: String, source: String, sha256: String?): ProcessBuilder {
+        val args = mutableListOf("install", "custom", "--as", instanceName(alias), option, source)
+        if (sha256 != null) {
+            require(Regex("[0-9a-fA-F]{64}").matches(sha256)) { "Invalid SHA-256" }
+            args += listOf("--sha256", sha256)
+        }
+        return processBuilder(args)
+    }
+
     fun clone(sourceName: String, targetName: String): ProcessBuilder =
         processBuilder(listOf("clone", distroName(sourceName), instanceName(targetName)))
 

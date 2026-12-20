@@ -15,7 +15,7 @@
 #include "cli/pdn_exec_policy.h"
 
 #ifdef PDN_WITH_INSTALL
-int pdn_install_as(const char *name, const char *local_archive, const char *mirror_name, const char *alias);
+int pdn_install_as(const char *name, const char *local_archive, const char *mirror_name, const char *alias, const char *url, const char *sha256);
 int pdn_mirrors(const char *name);
 int pdn_available(void);
 int pdn_cache(const char *name, int clearing, int json, int yes);
@@ -154,6 +154,7 @@ static int help(void)
     puts("pdn - proot-distro-nolib\n"
          "Usage:\n"
 #ifdef PDN_WITH_INSTALL
+         "  pdn install custom --as NAME (--archive PATH|- | --url URL) [--sha256 HEX]\n"
          "  pdn install DISTRO [--name INSTANCE] [--mirror NAME | --archive PATH]\n"
          "  pdn mirrors [NAME] [--json]\n  pdn list --available [--json]\n"
          "  pdn backup NAME FILE.tar.gz|-\n  pdn restore NAME FILE.tar.gz|-\n"
@@ -178,7 +179,8 @@ static int help(void)
          "Names and commands ignore ASCII case; paths and guest arguments do not.\n"
          "Use -- /bin/sh -c 'COMMAND' for shell expressions.\n"
 #ifdef PDN_WITH_INSTALL
-         "Install: alpine, ubuntu, debian, arch (ARM64); --archive uses a pinned local tar.gz; use - for stdin."
+         "Built-ins: alpine, ubuntu, debian, arch (ARM64); --archive requires the pinned tar.gz.\n"
+         "Custom: tar, tar.gz or tar.xz via HTTP(S) or --archive (use - for stdin)."
 #else
          "Rootfs must already be extracted."
 #endif
@@ -616,15 +618,36 @@ static int dispatch(int argc, char *const argv[])
         if (equal(argv[1], "install")) {
             if (argc == 3 && (equal(argv[2], "--help") || equal(argv[2], "-h"))) return help();
             if (argc < 3) return fail("missing distro", "run list --available");
-            const char *alias = NULL, *archive = NULL, *mirror = NULL;
+            int custom = equal(argv[2], "custom");
+            const char *alias = NULL, *archive = NULL, *mirror = NULL, *url = NULL, *sha256 = NULL;
             for (int i = 3; i < argc; i += 2) {
-                if (i + 1 >= argc) return fail("missing option value", argv[i]);
-                if (equal(argv[i], "--name") && !alias) alias = argv[i + 1];
-                else if (equal(argv[i], "--archive") && !archive && !mirror) archive = argv[i + 1];
-                else if (equal(argv[i], "--mirror") && !mirror && !archive) mirror = argv[i + 1];
-                else return fail("unexpected or duplicate install option", argv[i]);
+                const char *option = argv[i];
+                if (i + 1 >= argc) return fail("missing option value", option);
+                if (equal(option, custom ? "--as" : "--name") && !alias) alias = argv[i + 1];
+                else if (equal(option, "--archive") && !archive) archive = argv[i + 1];
+                else if (equal(option, "--mirror") && custom) return fail("custom does not support --mirror", option);
+                else if (equal(option, "--mirror") && !mirror) mirror = argv[i + 1];
+                else if (!custom && (equal(option, "--url") || equal(option, "--sha256")))
+                    return fail("option requires install custom", option);
+                else if (equal(option, "--url") && !url) url = argv[i + 1];
+                else if (equal(option, "--sha256") && !sha256) sha256 = argv[i + 1];
+                else return fail("unexpected or duplicate install option", option);
             }
-            return pdn_install_as(argv[2], archive, mirror, alias);
+            if (archive && mirror) return fail("unexpected or duplicate install option", "--mirror and --archive");
+            if (custom && !alias) return fail("custom requires --as NAME", "missing instance name");
+            if (custom && !!archive == !!url) return fail("custom requires exactly one of --archive or --url", "invalid source");
+            if (archive && !*archive) return fail("empty archive path", "--archive");
+            if (url) {
+                const char *host = !strncmp(url, "https://", 8) ? url + 8 :
+                                   !strncmp(url, "http://", 7) ? url + 7 : NULL;
+                if (!host || !strcspn(host, "/?#"))
+                    return fail("expected http:// or https:// URL with a host", "--url");
+                for (const unsigned char *c = (const unsigned char *)url; *c; c++)
+                    if (*c <= 32 || *c == 127) return fail("space or control character in URL", "--url");
+            }
+            if (sha256 && (strlen(sha256) != 64 || strspn(sha256, "0123456789abcdefABCDEF") != 64))
+                return fail("expected exactly 64 hexadecimal characters", "--sha256");
+            return pdn_install_as(argv[2], archive, mirror, alias, url, sha256);
         }
 #endif
         if (equal(argv[1], "login") || equal(argv[1], "exec") || equal(argv[1], "config")) return pdn_login(argc, argv);

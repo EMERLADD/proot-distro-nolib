@@ -54,6 +54,18 @@ public class PdnInstanceJavaTest {
         assertEquals("clone", parse(restored.put("source", "clone")).getInstance().getSource());
         assertEquals("clone", parse(metadata().put("source", "clone")).getInstance().getSource());
     }
+    @Test public void customArchiveAcceptsAbsentSourceUrlValues() throws Exception {
+        JSONObject custom = metadata().put("distro", "custom").put("distro_version", "unknown");
+        for (Object url : new Object[]{JSONObject.NULL, ""}) {
+            PdnInstanceInfo value = parse(custom.put("source_url", url)).getInstance();
+            assertEquals("custom", value.getDistro());
+            assertEquals("unknown", value.getDistroVersion());
+            assertEquals("archive", value.getSource());
+            assertNull(value.getSourceUrl());
+            assertEquals("a".repeat(64), value.getSha256());
+        }
+        invalid(custom.put("source", "mirror"));
+    }
     @Test public void rejectsMalformedTypesMissingFieldsAndUnsupportedValues() throws Exception {
         for (Object value : new Object[]{1, "metadata", true, new org.json.JSONArray()}) invalid(value);
         for (String key : new String[]{"version", "id", "name", "distro", "distro_version", "architecture", "source", "source_url", "sha256", "created_at"}) {

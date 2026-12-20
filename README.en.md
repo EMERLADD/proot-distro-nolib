@@ -6,7 +6,7 @@
 
 Rootless Linux distribution manager and embeddable SDK for ARM64 Android. Run Debian, Ubuntu, Alpine and Arch without Termux.
 
-[![Maven Central](https://img.shields.io/badge/Maven_Central-1.0.0-0969da)](https://central.sonatype.com/artifact/io.github.emerladd/pdn-engine/1.0.0)
+[![Maven Central](https://img.shields.io/badge/Maven_Central-1.0.1-0969da)](https://central.sonatype.com/artifact/io.github.emerladd/pdn-engine/1.0.1)
 
 ## Quick start
 
@@ -107,7 +107,7 @@ For Android shell privileges, start through Shizuku/rish or ADB shell, then conf
 
 ```kotlin
 dependencies {
-    implementation("io.github.emerladd:pdn-engine:1.0.0")
+    implementation("io.github.emerladd:pdn-engine:1.0.1")
 }
 ```
 
@@ -167,7 +167,7 @@ Standalone PDN does not need Java, Gradle or Rust to build; the AAR needs the An
 
 The project is based on [oonid/pr](https://github.com/oonid/pr), retaining its Android PRoot adaptations and original author information. The engine comes from [PRoot](https://github.com/proot-me/proot) / [Termux PRoot](https://github.com/termux/proot); usage draws on [proot-distro](https://github.com/termux/proot-distro).
 
-Build components include [talloc / Samba](https://www.samba.org/), [curl](https://curl.se/), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls), [libarchive](https://www.libarchive.org/) and [zlib](https://zlib.net/). The engine retains GPL-2.0-or-later, and talloc uses LGPL-3.0-or-later. See [LICENSE](LICENSE) and bundled license materials for each component's scope; the project cannot be uniformly declared MIT.
+Build components include [talloc / Samba](https://www.samba.org/), [curl](https://curl.se/), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls), [libarchive](https://www.libarchive.org/), [zlib](https://zlib.net/) and [XZ Utils](https://tukaani.org/xz/) (`liblzma`, 0BSD). The engine retains GPL-2.0-or-later, and talloc uses LGPL-3.0-or-later. See [LICENSE](LICENSE) and bundled license materials for each component's scope; the project cannot be uniformly declared MIT.
 
 Retain corresponding source, third-party licenses and build information when redistributing binaries. See [release materials](docs/pdn-build-and-release.en.md).
 
@@ -191,7 +191,7 @@ See [frequently asked questions](docs/pdn-faq.en.md) for commands and troublesho
 - **Platform**: ARM64 Android is currently provided. There is no cross-architecture emulation or guarantee of compatibility with every ROM, App or permission environment.
 - **Permissions and isolation**: PRoot provides neither actual root nor a security isolation boundary. Shizuku/shell privileges remain restricted by Android; a standalone adb client inside Linux is outside the debugging flow described here.
 - **System call compatibility**: The native ELF selects its tracing path based on inherited seccomp filters and inspection results. Existing filters, inspection failures and explicit disabling use full tracing. Ordinary Apps and the AAR use the compatibility policy.
-- **Distribution sources**: only built-in pinned archives are supported; offline installation also requires matching checksums. General OCI/Docker image import and automatic mirror latency ranking are not supported.
+- **Distribution sources**: PDN supports pinned built-in archives and custom rootfs archives (`.tar`, `.tar.gz`, `.tar.xz`) from local files, stdin or HTTP/HTTPS URLs. General OCI/Docker image import and automatic mirror speed tests are not supported.
 - **UI and background execution**: the AAR provides terminal sessions, without a terminal rendering widget or full desktop. There is no automatic background session service. The tested Shizuku flow requires the host to stay foregrounded.
 - **Releases and updates**: The advanced feature for automatically fetching source, patching and updating PRoot on the device is not implemented.
 - **Legacy pr interfaces**: the AAR excludes legacy pr native components. Retained compatibility classes with methods requiring old pr-cli cannot run those methods using only the PDN AAR.

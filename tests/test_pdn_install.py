@@ -184,7 +184,7 @@ int main(int argc, char **argv) {{
             runtime = subprocess.check_output([compiler, "-print-resource-dir"], text=True).strip()
             flags += [f"{runtime}/lib/linux/libclang_rt.profile-aarch64-android.a"]
         subprocess.run([compiler, *flags, str(source), str(PROJECT / "src/proot/src/cli/pdn_events.c"), str(PROJECT / "src/proot/src/cli/pdn_instance.c"), str(PROJECT / "src/proot/src/cli/pdn_recovery.c"), f"-I{DEPS / 'include'}", f"-L{DEPS / 'lib'}",
-                        "-lcurl", "-larchive", "-lmbedtls", "-lmbedx509", "-lmbedcrypto", "-lz",
+                        "-lcurl", "-larchive", "-llzma", "-lmbedtls", "-lmbedx509", "-lmbedcrypto", "-lz",
                         "-o", str(cls.harness)], check=True)
         if os.environ.get("PDN_COVERAGE"):
             import shutil

@@ -16,9 +16,9 @@ class ArchiveTests(unittest.TestCase):
     invoke = fixture.PdnTests.invoke
     good = fixture.PdnTests.good
 
-    def archive(self, name, entries):
+    def archive(self, name, entries, mode='w:gz'):
         path = self.base / name
-        with tarfile.open(path, 'w:gz') as output:
+        with tarfile.open(path, mode) as output:
             for entry, data in entries:
                 output.addfile(entry, io.BytesIO(data) if data else None)
         return path
@@ -235,6 +235,16 @@ class ArchiveTests(unittest.TestCase):
         archive = self.archive('slash.tar.gz', [self.entry('bin/tool', b'data'),
                                                self.entry('bin/alias/', kind=tarfile.LNKTYPE, target='bin/tool')])
         self.invoke_error('archive_unsafe', 'restore', 'slash', archive)
+
+    def test_restore_tar_compression_formats(self):
+        payload = b'rootfs data' * 8192
+        entries = [self.entry('bin/', kind=tarfile.DIRTYPE), self.entry('bin/tool', payload)]
+        for name, suffix, mode in [('raw', '.tar', 'w'), ('gzip', '.tar.gz', 'w:gz'),
+                                   ('xz', '.tar.xz', 'w:xz')]:
+            with self.subTest(suffix=suffix):
+                archive = self.archive('rootfs' + suffix, entries, mode)
+                self.good(self.invoke('restore', name, str(archive)))
+                self.assertEqual((self.root.parent / name / 'bin/tool').read_bytes(), payload)
 
     def test_restore_filters_config_and_converts_hardlinks(self):
         entries = [self.entry('./', kind=tarfile.DIRTYPE), self.entry('./bin/', kind=tarfile.DIRTYPE),
