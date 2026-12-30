@@ -54,4 +54,4 @@ sha256sum -c SHA256SUMS
 
 完整包包含 `BUILD-INFO.txt`、`LICENSE`、`licenses/` 和 `source.tar.gz`。源码包带有 talloc 源码以及 Mbed TLS、curl、libarchive、zlib 的原始源码归档，但不包含 Android SDK/NDK。
 
-自行分发二进制时须同时提供对应源码和第三方许可证。引擎沿用 GPL-2.0-or-later，talloc 为 LGPL-3.0-or-later，其他组件按各自许可证分发；项目不能统一声明为 MIT。具体范围见 [LICENSE](../LICENSE)。
+自行分发二进制时须同时提供对应源码和第三方许可证。引擎沿用 GPL-2.0-or-later，talloc 为 LGPL-3.0-or-later，其他组件按各自许可证分发；原 MIT 范围内的 PDN 自有贡献采用 MIT + NO CLAUDE（MITNC-1.0），上游 MIT 授权保留。具体范围见 [LICENSE](../LICENSE)。

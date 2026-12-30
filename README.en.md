@@ -205,7 +205,7 @@ Standalone PDN does not need Java, Gradle or Rust to build; the AAR needs the An
 
 The project is based on [oonid/pr](https://github.com/oonid/pr), retaining its Android PRoot adaptations and original author information. The engine comes from [PRoot](https://github.com/proot-me/proot) / [Termux PRoot](https://github.com/termux/proot); usage draws on [proot-distro](https://github.com/termux/proot-distro).
 
-Build components include [talloc / Samba](https://www.samba.org/), [curl](https://curl.se/), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls), [libarchive](https://www.libarchive.org/), [zlib](https://zlib.net/), [XZ Utils](https://tukaani.org/xz/) (`liblzma`, 0BSD) and [Zstandard](https://github.com/facebook/zstd) (`libzstd`, BSD-3-Clause). PRoot retains GPL-2.0-or-later, and talloc uses LGPL-3.0-or-later. See [LICENSE](LICENSE) and bundled license materials for each component's scope; the project cannot be uniformly declared MIT.
+Build components include [talloc / Samba](https://www.samba.org/), [curl](https://curl.se/), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls), [libarchive](https://www.libarchive.org/), [zlib](https://zlib.net/), [XZ Utils](https://tukaani.org/xz/) (`liblzma`, 0BSD) and [Zstandard](https://github.com/facebook/zstd) (`libzstd`, BSD-3-Clause). PRoot retains GPL-2.0-or-later, and talloc uses LGPL-3.0-or-later. PDN contributions in the former MIT components use MIT + NO CLAUDE (MITNC-1.0). Upstream MIT grants remain intact. See [LICENSE](LICENSE) and bundled license materials for each component's scope.
 
 Retain corresponding source, third-party licenses and build information when redistributing binaries. See [release materials](docs/pdn-build-and-release.en.md).
 

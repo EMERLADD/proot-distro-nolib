@@ -191,7 +191,12 @@ afterEvaluate {
                             distribution.set("repo")
                         }
                         license {
-                            name.set("MIT License (Android API)")
+                            name.set("MIT + NO CLAUDE License (MITNC-1.0, PDN Android API)")
+                            url.set("https://github.com/EMERLADD/proot-distro-nolib/blob/main/LICENSE")
+                            distribution.set("repo")
+                        }
+                        license {
+                            name.set("MIT License (upstream Android code)")
                             url.set("https://github.com/EMERLADD/proot-distro-nolib/blob/main/LICENSE")
                             distribution.set("repo")
                         }

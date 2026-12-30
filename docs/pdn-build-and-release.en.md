@@ -54,4 +54,4 @@ Use each build's own checksum manifest rather than mixing files. Replace PDN and
 
 The full bundle includes `BUILD-INFO.txt`, `LICENSE`, `licenses/` and `source.tar.gz`. The source archive includes talloc source and the original Mbed TLS, curl, libarchive and zlib source archives, but not the Android SDK/NDK.
 
-When redistributing binaries, also provide corresponding source and third-party licenses. The engine retains GPL-2.0-or-later, talloc uses LGPL-3.0-or-later and other components retain their own licenses. The project cannot be uniformly declared MIT. See [LICENSE](../LICENSE) for scope.
+When redistributing binaries, also provide corresponding source and third-party licenses. The engine retains GPL-2.0-or-later, talloc uses LGPL-3.0-or-later and other components retain their own licenses. PDN contributions in the former MIT components use MIT + NO CLAUDE (MITNC-1.0). Upstream MIT grants remain intact. See [LICENSE](../LICENSE) for scope.

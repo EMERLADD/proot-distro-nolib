@@ -205,7 +205,7 @@ PdnTask task = operations.start(
 
 项目基于 [oonid/pr](https://github.com/oonid/pr)，保留其 Android PRoot 适配和原作者信息。引擎来自 [PRoot](https://github.com/proot-me/proot) / [Termux PRoot](https://github.com/termux/proot)，使用方式参考 [proot-distro](https://github.com/termux/proot-distro)。
 
-构建使用 [talloc / Samba](https://www.samba.org/)、[curl](https://curl.se/)、[Mbed TLS](https://github.com/Mbed-TLS/mbedtls)、[libarchive](https://www.libarchive.org/)、[zlib](https://zlib.net/)、 [XZ Utils](https://tukaani.org/xz/)（`liblzma`，0BSD）和 [Zstandard](https://github.com/facebook/zstd)（`libzstd`，BSD-3-Clause）。PRoot 引擎沿用 GPL-2.0-or-later，talloc 为 LGPL-3.0-or-later；各组件范围见 [LICENSE](LICENSE) 和发布包中的许可材料，不能统一声明为 MIT。
+构建使用 [talloc / Samba](https://www.samba.org/)、[curl](https://curl.se/)、[Mbed TLS](https://github.com/Mbed-TLS/mbedtls)、[libarchive](https://www.libarchive.org/)、[zlib](https://zlib.net/)、 [XZ Utils](https://tukaani.org/xz/)（`liblzma`，0BSD）和 [Zstandard](https://github.com/facebook/zstd)（`libzstd`，BSD-3-Clause）。PRoot 引擎沿用 GPL-2.0-or-later，talloc 为 LGPL-3.0-or-later；各组件范围见 [LICENSE](LICENSE) 和发布包中的许可材料，原 MIT 范围内的 PDN 自有贡献采用 MIT + NO CLAUDE（MITNC-1.0），上游 MIT 授权保留。
 
 转发二进制时同时保留对应源码、第三方许可证和构建信息。详见[发布材料](docs/pdn-build-and-release.md)。
 
