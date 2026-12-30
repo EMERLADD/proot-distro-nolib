@@ -262,9 +262,27 @@ unset PROOT_NO_SECCOMP
 pdn login alpine
 ```
 
-允许 seccomp 自动选择时，移除 `PROOT_NO_SECCOMP`；禁用时设置 `PROOT_NO_SECCOMP=1`。任何已设置的值，包括 `0` 或空字符串，都禁用自身加速过滤器。tracer 没有继承过滤器、查询成功且未显式禁用时才尝试启用；已有过滤器、查询或安装失败都保留完整 syscall 追踪。版本里的 `seccomp_filter = yes` 仅表示编译支持，不表示当前启用。
+ARM64 上的 `pdn login`、`pdn exec` 和 AAR 默认使用 `PDN_ACCEL=auto`。没有继承过滤器时直接尝试安装。继承模式为 2 时，先在独立子进程安装过滤器，验证 openat、newfstatat 和 execve 的事件顺序与返回值。查询、探测或安装失败时保留完整跟踪。原始 PRoot 入口在继承过滤器时默认完整跟踪，可显式指定 auto。
 
-AAR 默认设置禁用变量，普通 App 通常已继承 Android 过滤器。不能靠删除环境变量绕过系统过滤。
+设置 `PDN_ACCEL=off` 可关闭加速。任何已设置的 `PROOT_NO_SECCOMP`（包括 `0` 或空字符串）都优先关闭加速。版本里的 `seccomp_filter = yes` 表示编译支持。短命令可能受探测启动耗时影响。
+
+```sh
+PROOT_NO_SECCOMP=1 PDN_PROFILE=1 pdn exec alpine -- /bin/sh -c 'find /usr -type f | wc -l'
+unset PROOT_NO_SECCOMP
+PDN_ACCEL=auto PDN_PROFILE=1 pdn exec alpine -- /bin/sh -c 'find /usr -type f | wc -l'
+```
+
+- `PDN_ACCEL=experimental` 直接尝试叠加过滤器，跳过探测。继承的系统策略始终生效。
+- 对照 openat 和 fstatat64 的 `enter`、`exit` 计数可查看省掉的退出跟踪。`stat_skip=1` 表示支持在入口返回缺失错误，仅对绝对路径、末级 lstat 返回 ENOENT 且翻译后路径保持一致等条件下的查询生效。成功查询仍保留属主和链接修正。
+- 继承策略的 TRAP 可能抢先于 TRACE。ARM64 的 `set_robust_list` 和 `rseq` 若被 TRAP 拦截，沿用 `ENOSYS` 兼容结果并保持加速。其他漏掉入口翻译的调用退回完整跟踪，确认是 ARM64 的 `svc #0` 后再重试这次未执行的调用。无法确认时传递原信号。直接返回 errno 的策略可能没有跟踪事件，实验模式需要按设备验证。
+- `PDN_PROFILE=1` 在正常跟踪结束后向 stderr 输出汇总。主循环停止次数为 `stops`，收到的过滤事件为 `seccomp_events`，系统过滤信号和回退次数为 `sigsys`、`fallbacks`。事件数大于零表示观察到了加速事件。每项 `enter` 只统计进入 PRoot 翻译的调用，直接放行的调用不计入。`trap` 按调用名统计进入 SIGSYS 兼容处理的次数，不包含已抑制的信号。
+- `bindings` 和 `comparisons` 分别统计映射查询和链表比较次数。引擎用首字节索引排除不可能命中的客体绑定，仍逐次解析符号链接。诊断默认关闭，计时建议关闭统计并交替运行多次。
+
+在 Android 宿主上用已有实例对比不同模式，可选传入支持诊断的上一版程序。脚本用 `--no-config` 跳过实例配置，先独立采集统计，再按打乱的顺序各运行 7 次，检查退出码和标准输出并给出中位耗时。若 `seccomp_events=0`，本次没有观察到选择性跟踪。结果只代表当前宿主和实例。
+
+```sh
+python3 scripts/bench-pdn-accel.py build/proot-distro-nolib/arm64/pdn "$PDN_ROOTFS_DIR/ubuntu"
+```
 
 底层引擎自己的临时目录顺序为非空 `PROOT_TMP_DIR`、非空 `TMPDIR`、`/tmp`；这个默认行为与前端 login 创建 `.pdn-tmp` 不同。底层路径也须已经存在且可写。
 

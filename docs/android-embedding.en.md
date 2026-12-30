@@ -149,7 +149,7 @@ Main environment variables:
 | `HOME`, `APP_HOME` | Host home directory |
 | `APP_PREFIX` | Host program-data prefix, unrelated to Termux's `$PREFIX` |
 | `APP_PACKAGE` | Current host package name |
-| `PROOT_NO_SECCOMP` | The current wrapper sets this to `1`, retaining the existing Android adaptation |
+| `PDN_ACCEL` | Defaults to `auto`. ARM64 probes inherited seccomp filters. Use `off` or set `PROOT_NO_SECCOMP` to any value to force full tracing. |
 
 The PDN core selects data locations through `PDN_ROOTFS_DIR` and explicit arguments. `APP_*` variables are part of the existing host-wrapper contract. On entering the guest, PDN sets the guest's HOME, PATH, USER and related environment variables.
 

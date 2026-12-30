@@ -44,7 +44,7 @@ class ProotLauncherTest {
         assertEquals("id.or.oo.test", envMap["APP_PACKAGE"])
         assertEquals("/fake/prefix/bin:/system/bin:/system/xbin", envMap["PATH"])
         assertEquals("/fake/home", envMap["HOME"])
-        assertEquals("1", envMap["PROOT_NO_SECCOMP"])
+        assertEquals("auto", envMap["PDN_ACCEL"])
         assertEquals("/fake/cache", envMap["PROOT_TMP_DIR"])
         assertEquals("/fake/cache", envMap["TMPDIR"])
         assertEquals("/fake/prefix/var/lib/pdn/rootfs", envMap["PDN_ROOTFS_DIR"])

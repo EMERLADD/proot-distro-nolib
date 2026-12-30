@@ -43,7 +43,12 @@ typedef struct binding {
 	} link;
 } Binding;
 
-typedef CIRCLEQ_HEAD(bindings, binding) Bindings;
+/* CIRCLEQ_HEAD with a conservative index shared by all CLONE_FS users.
+ * Removing a binding can only leave a false positive (a normal list scan). */
+typedef struct bindings {
+	Binding *cqh_first, *cqh_last;
+	uint64_t guest_initials;
+} Bindings;
 
 extern Binding *insort_binding3(const Tracee *tracee, const TALLOC_CTX *context,
 				const char host_path[PATH_MAX], const char guest_path[PATH_MAX]);

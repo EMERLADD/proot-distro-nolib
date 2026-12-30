@@ -31,7 +31,7 @@ class PdnRuntime @JvmOverloads constructor(
         "PATH" to "${File(host.prefixDir, "bin").absolutePath}:/system/bin:/system/xbin",
         "PDN_ROOTFS_DIR" to rootfsDir.absolutePath,
         "PROOT_LOADER" to loader.absolutePath,
-        "PROOT_NO_SECCOMP" to "1",
+        "PDN_ACCEL" to "auto",
         "PROOT_TMP_DIR" to host.cacheDir.absolutePath,
         "TMPDIR" to host.cacheDir.absolutePath,
         "TERM" to "xterm-256color",

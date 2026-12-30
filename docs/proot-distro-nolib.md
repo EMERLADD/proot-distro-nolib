@@ -302,8 +302,7 @@ For loader temporary files, login uses nonempty `PROOT_TMP_DIR`, then `TMPDIR`;
 otherwise it creates `.pdn-tmp` within the selected rootfs with mode 0700.
 Explicit temporary directories must already exist and be writable.
 `PROOT_LOADER` remains available for hosts needing the external loader;
-The native CLI allows automatic seccomp selection when `PROOT_NO_SECCOMP`
-is absent; AAR hosts set it to `1` by default. See the acceleration section.
+PDN login, exec and the AAR default to automatic seccomp selection. See the acceleration section.
 Paths come from the caller or filesystem, never from a hardcoded app package.
 An Android service integration would need the host app's actual interface;
 a package name alone does not provide such an interface.
@@ -441,10 +440,12 @@ references remain in the source.
 
 ## Seccomp acceleration
 
-The native engine checks `PR_GET_SECCOMP` in its tracer before forking. It
-attempts to install its own acceleration filter only when the result is zero
-and `PROOT_NO_SECCOMP` is absent. Existing filters and query failures keep full
-syscall tracing. Filter installation failure also keeps full tracing.
+The tracer checks `PR_GET_SECCOMP` before starting the guest. With no inherited
+filter it tries to install its own filter. In mode 2, ARM64 `pdn login`,
+`pdn exec` and the AAR default to `PDN_ACCEL=auto`. A disposable child installs
+the filter and tests openat, newfstatat and execve events and results.
+Query, probe or installation failure keeps full tracing. The raw PRoot CLI
+keeps full tracing with inherited filters unless explicitly opted in.
 
 To allow automatic selection, run `unset PROOT_NO_SECCOMP` before `pdn login`
 or `pdn exec`. To disable acceleration, use `export PROOT_NO_SECCOMP=1`.
@@ -453,7 +454,49 @@ Engine verbose output contains `ptrace acceleration ... enabled` when the
 filter is active; `built-in accelerators: ... seccomp_filter = yes` in version
 output only confirms compile-time support.
 
-Ordinary Android App processes generally inherit system filters and retain full tracing. The AAR uses the compatibility policy; automatic acceleration is not guaranteed in every host.
+### ARM64 acceleration diagnostics
+
+Compare output and exit status on each target device before timing the workload.
+
+```sh
+PROOT_NO_SECCOMP=1 PDN_PROFILE=1 pdn exec alpine -- /bin/sh -c 'find /usr -type f | wc -l'
+unset PROOT_NO_SECCOMP
+PDN_ACCEL=auto PDN_PROFILE=1 pdn exec alpine -- /bin/sh -c 'find /usr -type f | wc -l'
+```
+
+The inherited policy remains in force. `PDN_ACCEL=off` forces full tracing.
+`PDN_ACCEL=experimental` attempts stacking without the probe.
+`PROOT_NO_SECCOMP` takes precedence over both. Compare `enter` and `exit`
+counts for openat and fstatat64. With `stat_skip=1`, an absolute path
+that failed the final lstat with ENOENT can return that error at entry
+if translation preserves the path. Successful stats still get ownership
+and link fixups. The probe adds startup time to short commands.
+
+An inherited TRAP can take precedence over TRACE. On ARM64, trapped
+`set_robust_list` and `rseq` calls retain the existing `ENOSYS` result while
+selective tracing continues. For other missed entries the
+accelerated thread returns to full tracing and retries the unexecuted call
+once after verifying an ARM64 `svc #0`. Otherwise the signal is delivered.
+Policies returning errno directly may generate no trace event.
+
+`PDN_PROFILE=1` prints aggregate counts on stderr at normal tracer shutdown.
+`stops` counts main loop stops, `seccomp_events` counts observed acceleration
+events, and `sigsys` and `fallbacks` count seccomp signals and transitions back
+to full tracing. The per-call `enter` counts cover translated entries only.
+`bindings` counts lookups and `comparisons` counts list comparisons. A first-byte
+index skips irrelevant guest bindings while symlinks are resolved afresh.
+The `trap` lines count calls reaching SIGSYS compatibility handling by name,
+excluding suppressed signals. Leave profiling off for timing.
+
+On the Android host, benchmark an installed rootfs with the following command.
+The script skips instance configuration, collects profiles separately, then
+shuffles mode order for seven runs, comparing stdout and checking exit codes.
+Use `--previous PATH` to add an older binary supporting `PDN_PROFILE`.
+Check that the experimental profile actually reports acceleration events.
+
+```sh
+python3 scripts/bench-pdn-accel.py build/proot-distro-nolib/arm64/pdn "$PDN_ROOTFS_DIR/ubuntu"
+```
 
 ### Blocked openat2 in Android App environments
 

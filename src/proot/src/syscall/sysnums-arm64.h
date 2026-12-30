@@ -278,6 +278,7 @@ static const Sysnum sysnums_arm64[] = {
 	[ 289 ] = PR_pkey_alloc,
 	[ 290 ] = PR_pkey_free,
 	[ 291 ] = PR_statx,
+	[ 293 ] = PR_rseq,
 	[ 435 ] = PR_clone3,
 	[ 437 ] = PR_openat2,
 	[ 439 ] = PR_faccessat2,

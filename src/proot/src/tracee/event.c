@@ -20,6 +20,7 @@
  * 02110-1301 USA.
  */
 
+#include <sys/uio.h>
 #include <sched.h>      /* CLONE_*,  */
 #include <sys/types.h>  /* pid_t, */
 #include <sys/ptrace.h> /* ptrace(1), PTRACE_*, */
@@ -37,8 +38,11 @@
 #include <talloc.h>     /* talloc_*, */
 #include <inttypes.h>   /* PRI*, */
 
+#include "build.h"
 #include "cli/pdn_events.h"
+#include "cli/pdn_exec_policy.h"
 #include "tracee/event.h"
+#include "tracee/profile.h"
 #include "tracee/seccomp.h"
 #include "tracee/mem.h"
 #include "cli/note.h"
@@ -54,6 +58,32 @@
 #include "compat.h"
 
 static bool seccomp_after_ptrace_enter = false;
+static bool stacked_filter;
+static bool can_skip_stat_exit;
+static volatile sig_atomic_t draining;
+static PdnProfile counters;
+PdnProfile *pdn_profile;
+
+static void report_profile(void)
+{
+	if (!pdn_profile)
+		return;
+	fprintf(stderr, "pdn-profile stops=%" PRIu64 " seccomp_events=%" PRIu64
+		" sigsys=%" PRIu64 " fallbacks=%" PRIu64 " bindings=%" PRIu64
+		" comparisons=%" PRIu64 "\n", counters.stops, counters.events,
+		counters.sigsys, counters.fallbacks, counters.bindings, counters.comparisons);
+	for (int i = 0; i < PR_NB_SYSNUM; i++) {
+		if (counters.traps[i])
+			fprintf(stderr, "pdn-profile trap %s=%" PRIu64 "\n",
+				stringify_sysnum(i), counters.traps[i]);
+		if (counters.exits[i])
+			fprintf(stderr, "pdn-profile exit %s=%" PRIu64 "\n",
+				stringify_sysnum(i), counters.exits[i]);
+		if (counters.entries[i])
+			fprintf(stderr, "pdn-profile enter %s=%" PRIu64 "\n",
+				stringify_sysnum(i), counters.entries[i]);
+	}
+}
 static int launch_error_fd = -1;
 
 static void collect_launch_error(void)
@@ -80,6 +110,92 @@ static void child_launch_error(int fd, int kind, int saved_errno)
 }
 
 
+#if defined(ARCH_ARM64) && defined(HAVE_SECCOMP_FILTER)
+#include <sys/syscall.h>
+#include <linux/elf.h>
+#include <sys/stat.h>
+
+/* Test the real filter on a disposable tracee. No guest code runs here.
+ * An inherited ERRNO can hide a syscall from TRACE without raising SIGSYS,
+ * so verify both event order and the child's results. */
+static bool probe_filter(Tracee *tracee)
+{
+	static const int expected[] = { __NR_openat, __NR_newfstatat, __NR_execve, __NR_newfstatat };
+	size_t index = 0;
+	int status;
+	pid_t pid = fork();
+	if (pid < 0)
+		return false;
+	if (pid == 0) {
+		struct stat st;
+		char *const empty[] = { NULL };
+		if (ptrace(PTRACE_TRACEME, 0, NULL, NULL) < 0)
+			_exit(1);
+		kill(getpid(), SIGSTOP);
+		if (enable_syscall_filtering(tracee) < 0)
+			_exit(2);
+		int fd = syscall(__NR_openat, AT_FDCWD, "/dev/null", O_RDONLY | O_CLOEXEC, 0);
+		if (fd < 0 || syscall(__NR_newfstatat, AT_FDCWD, "/dev/null", &st, 0) ||
+		    !S_ISCHR(st.st_mode))
+			_exit(3);
+		if (syscall(__NR_execve, "", empty, empty) != -1 || errno != ENOENT)
+			_exit(4);
+		/* Test one-stop ENOENT delivery separately. Some devices do
+		 * not allow changing the syscall number on a ptrace stop. */
+		int rc = syscall(__NR_newfstatat, AT_FDCWD, "/dev/null", &st, 0);
+		_exit(rc == -1 && errno == ENOENT ? 0 : 5);
+	}
+
+	bool ready = false;
+	for (;;) {
+		pid_t got;
+		do { got = waitpid(pid, &status, __WALL); } while (got < 0 && errno == EINTR);
+		if (got != pid)
+			return false;
+		if (WIFEXITED(status)) {
+			if (index != sizeof(expected) / sizeof(*expected))
+				return false;
+			can_skip_stat_exit = WEXITSTATUS(status) == 0;
+			return can_skip_stat_exit || WEXITSTATUS(status) == 5;
+		}
+		if (!WIFSTOPPED(status))
+			return false;
+		if (!ready) {
+			if (WSTOPSIG(status) != SIGSTOP ||
+			    ptrace(PTRACE_SETOPTIONS, pid, NULL, PTRACE_O_TRACESECCOMP) < 0)
+				break;
+			ready = true;
+		} else {
+			unsigned long flags;
+			if ((status >> 8) != (SIGTRAP | PTRACE_EVENT_SECCOMP << 8) ||
+			    index >= sizeof(expected) / sizeof(*expected) ||
+			    ptrace(PTRACE_GETEVENTMSG, pid, NULL, &flags) < 0 ||
+			    (expected[index] == __NR_execve && !(flags & FILTER_SYSEXIT)))
+				break;
+			struct user_regs_struct regs;
+			struct iovec io = { &regs, sizeof(regs) };
+			if (ptrace(PTRACE_GETREGSET, pid, NT_PRSTATUS, &io) < 0 ||
+			    io.iov_len != sizeof(regs) || regs.regs[8] != (word_t)expected[index])
+				break;
+			if (++index == sizeof(expected) / sizeof(*expected)) {
+				word_t nr = SYSCALL_AVOIDER;
+				struct iovec num = { &nr, sizeof(nr) };
+				regs.regs[0] = (word_t)-ENOENT;
+				regs.regs[8] = nr;
+				if (ptrace(PTRACE_SETREGSET, pid, NT_ARM_SYSTEM_CALL, &num) == 0 &&
+				    ptrace(PTRACE_SETREGSET, pid, NT_PRSTATUS, &io) < 0)
+					break;
+			}
+		}
+		if (ptrace(PTRACE_CONT, pid, NULL, NULL) < 0)
+			break;
+	}
+	kill(pid, SIGKILL);
+	while (waitpid(pid, NULL, __WALL) < 0 && errno == EINTR) {}
+	return false;
+}
+#endif
+
 /**
  * Start @tracee->exe with the given @argv[].  This function
  * returns -errno if an error occurred, otherwise 0.
@@ -90,8 +206,26 @@ int launch_process(Tracee *tracee, char *const argv[])
 	long status;
 	pid_t pid;
 	int channel[2] = {-1, -1};
-	bool enable_seccomp = getenv("PROOT_NO_SECCOMP") == NULL
-		&& prctl(PR_GET_SECCOMP, 0, 0, 0, 0) == 0;
+	const char *mode = getenv("PDN_ACCEL");
+	const char *profile = getenv("PDN_PROFILE");
+	bool disabled = getenv("PROOT_NO_SECCOMP") != NULL || (mode && !strcmp(mode, "off"));
+	int inherited = disabled ? -1 : prctl(PR_GET_SECCOMP, 0, 0, 0, 0);
+	stacked_filter = false;
+	can_skip_stat_exit = false;
+#if defined(ARCH_ARM64) && defined(HAVE_SECCOMP_FILTER)
+	if (inherited == 2) {
+		if (mode ? !strcmp(mode, "auto") : pdn_auto_accel)
+			stacked_filter = probe_filter(tracee);
+		else if (mode && !strcmp(mode, "experimental"))
+			stacked_filter = true;
+	}
+#endif
+	bool enable_seccomp = inherited == 0 || stacked_filter;
+	if (profile && !strcmp(profile, "1")) {
+		pdn_profile = &counters;
+		fprintf(stderr, "pdn-profile filter=%s stat_skip=%d\n", disabled ? "off" :
+			inherited == 0 ? "native" : stacked_filter ? "stacked" : "full", can_skip_stat_exit);
+	}
 
 	if (pdn_events_bootstrapping()) {
 		if (pipe2(channel, O_CLOEXEC | O_NONBLOCK) < 0) {
@@ -169,6 +303,7 @@ static void kill_all_tracees2(int signum, siginfo_t *siginfo UNUSED, void *ucont
 {
 	note(NULL, WARNING, INTERNAL, "signal %d received from process %d",
 		signum, siginfo->si_pid);
+	draining = 1;
 	kill_all_tracees();
 
 	/* Exit immediately for system signals (segmentation fault,
@@ -392,11 +527,24 @@ int event_loop()
 
 		collect_launch_error();
 
+		if (pdn_profile && WIFSTOPPED(tracee_status))
+			counters.stops++;
+
 		/* Get information about this tracee. */
 		tracee = get_tracee(NULL, pid, true);
 		assert(tracee != NULL);
 
 		tracee->running = false;
+
+		/* A child may stop before its parent's fork event. If --kill-on-exit
+		 * already killed the parent, there will be no event to resume it. */
+		if (draining && WIFSTOPPED(tracee_status) && tracee->exe == NULL) {
+			kill(pid, SIGKILL);
+			ptrace(PTRACE_CONT, pid, NULL, SIGKILL);
+			continue;
+		}
+		if (tracee->killall_on_exit && (WIFEXITED(tracee_status) || WIFSIGNALED(tracee_status)))
+			draining = 1;
 
 		status = notify_extensions(tracee, NEW_STATUS, tracee_status, 0);
 		if (status != 0)
@@ -412,6 +560,7 @@ int event_loop()
 		(void) restart_tracee(tracee, signal);
 	}
 
+	report_profile();
 	return last_exit_status;
 }
 
@@ -562,6 +711,11 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
 
 					translate_syscall(tracee);
 
+					/* While reporting startup errors, observe the loader's
+					 * mmap and close results too. PR_SET_NAME ends this phase. */
+					if (!was_sysenter && tracee->vpid == 1 && pdn_events_loader_active())
+						tracee->restart_how = PTRACE_SYSCALL;
+
 					/* In case we've changed on enter sysnum to PR_void,
 					 * seccomp check is happening after our change
 					 * and seccomp policy raises SIGSYS on -1 syscall,
@@ -613,6 +767,7 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
 
 			signal = 0;
 
+			if (pdn_profile) counters.events++;
 			if (!seccomp_detected) {
 				tracee->seccomp = ENABLED;
 				seccomp_detected = true;
@@ -650,11 +805,12 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
 			/* Use the common ptrace flow when
 			 * sysexit has to be handled.  */
 			if ((flags & FILTER_SYSEXIT) != 0 || sysexit_necessary) {
-				if (seccomp_after_ptrace_enter) {
-					tracee->restart_how = PTRACE_SYSCALL;
-					translate_syscall(tracee);
-				}
 				tracee->restart_how = PTRACE_SYSCALL;
+				if (seccomp_after_ptrace_enter) {
+					tracee->allow_stat_skip = can_skip_stat_exit && !sysexit_necessary;
+					translate_syscall(tracee);
+					tracee->allow_stat_skip = false;
+				}
 				break;
 			}
 
@@ -714,6 +870,7 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
 			siginfo_t siginfo = {};
 			ptrace(PTRACE_GETSIGINFO, tracee->pid, NULL, &siginfo);
 			if (siginfo.si_code == SYS_SECCOMP) {
+				if (pdn_profile) counters.sigsys++;
 				/* Signal cannot happen when we're inside syscall,
 				 * tracee would have to exit from syscall first.
 				 * Execute exit handler now if seccomp triggered sysexit skip.  */
@@ -722,12 +879,14 @@ int handle_tracee_event(Tracee *tracee, int tracee_status)
 					translate_syscall(tracee);
 				}
 
-				if (tracee->skip_next_seccomp_signal || siginfo.si_syscall == SYSCALL_AVOIDER) {
+				if (tracee->skip_next_seccomp_signal || siginfo.si_syscall == (int) SYSCALL_AVOIDER) {
 					VERBOSE(tracee, 4, "suppressed SIGSYS after void syscall");
 					tracee->skip_next_seccomp_signal = false;
 					signal = 0;
 				} else {
-					signal = handle_seccomp_event(tracee);
+					bool missed_entry = stacked_filter && tracee->seccomp == ENABLED &&
+						tracee->last_restart_how == PTRACE_CONT;
+					signal = handle_seccomp_event(tracee, missed_entry);
 				}
 			} else {
 				VERBOSE(tracee, 1, "non-seccomp SIGSYS");

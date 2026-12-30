@@ -378,12 +378,32 @@ static int restore_mode(ModifiedNode *node)
  * The original permissions are restored through talloc destructors.
  * See canonicalize() for the meaning of @is_final.
  */
-static void override_permissions(const Tracee *tracee, const char *path, bool is_final)
+static void override_permissions(Tracee *tracee, const char *path, bool is_final)
 {
 	ModifiedNode *node;
 	struct stat perms;
 	mode_t new_mode;
 	int status;
+
+	if (is_final) {
+		switch (get_sysnum(tracee, ORIGINAL)) {
+		/* For stat syscalls: don't touch the mode of the final component.  */
+		case PR_fstatat64:
+		case PR_lstat:
+		case PR_lstat64:
+		case PR_newfstatat:
+		case PR_oldlstat:
+		case PR_oldstat:
+		case PR_stat:
+		case PR_stat64:
+		case PR_statfs:
+		case PR_statfs64:
+		case PR_statx:
+			return;
+		default:
+			break;
+		}
+	}
 
 	/* Get the meta-data */
 	if (should_skip_file_access_due_to_f2fs_bug(tracee, path)) 
@@ -426,19 +446,6 @@ static void override_permissions(const Tracee *tracee, const char *path, bool is
 			node->mode = peek_reg(tracee, ORIGINAL, SYSARG_3);
 			break;
 
-		/* For stat syscalls: don't touch the mode of the final component.  */
-		case PR_fstatat64:
-		case PR_lstat:
-		case PR_lstat64:
-		case PR_newfstatat:
-		case PR_oldlstat:
-		case PR_oldstat:
-		case PR_stat:
-		case PR_stat64:
-		case PR_statfs:
-		case PR_statfs64:
-			return;
-
 		/* Otherwise: restore the previous mode of the final component.  */
 		default:
 			node->mode = perms.st_mode;
@@ -457,6 +464,11 @@ static void override_permissions(const Tracee *tracee, const char *path, bool is
 	 * called in reverse order.  */
 	talloc_set_destructor(node, restore_mode);
 
+	/* Release temporary permissions at the syscall exit, even when
+	 * ordinary openat and missing stat calls can skip that stop. */
+	tracee->allow_stat_skip = false;
+	if (tracee->restart_how == PTRACE_CONT && get_sysnum(tracee, ORIGINAL) == PR_openat)
+		tracee->restart_how = PTRACE_SYSCALL;
 	(void) chmod(path, new_mode);
 
 	return;

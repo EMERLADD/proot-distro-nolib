@@ -267,12 +267,32 @@ cleanup:
 
 int main(int argc, char **argv)
 {
+    if (argc == 3 && strcmp(argv[1], "file-fast") == 0) {
+        struct stat st;
+        for (int i = 0; i < 12; i++) {
+            if (syscall(__NR_newfstatat, AT_FDCWD, argv[2], &st, 0) != -1 || errno != ENOENT)
+                return 60;
+            int fd = openat(AT_FDCWD, argv[2], O_CREAT | O_EXCL | O_CLOEXEC | O_RDWR, 0600);
+            if (fd < 0 || fcntl(fd, F_GETFD) != FD_CLOEXEC) return 61;
+            close(fd);
+            if (syscall(__NR_newfstatat, AT_FDCWD, argv[2], &st, 0) || st.st_uid || st.st_gid)
+                return 62;
+            if (unlink(argv[2])) return 63;
+            if (syscall(__NR_newfstatat, AT_FDCWD, argv[2], &st, 0x40000000) != -1 || errno != EINVAL)
+                return 64;
+            if (openat(AT_FDCWD, argv[2], O_RDONLY) != -1 || errno != ENOENT) return 65;
+        }
+        puts("files ok");
+        return 0;
+    }
     if (argc >= 3 && (strcmp(argv[1], "exec-inherited-filter") == 0 ||
                       strcmp(argv[1], "exec-inherited-statx-trap") == 0 ||
                       strcmp(argv[1], "exec-inherited-openat2-trap") == 0 ||
                       strcmp(argv[1], "exec-inherited-faccessat2-trap") == 0 ||
                       strcmp(argv[1], "exec-inherited-renameat2-trap") == 0 ||
+                      strcmp(argv[1], "exec-denied-seccomp-install") == 0 ||
                       strcmp(argv[1], "exec-denied-seccomp-query") == 0)) {
+        int deny_install = strcmp(argv[1], "exec-denied-seccomp-install") == 0;
         int deny_query = strcmp(argv[1], "exec-denied-seccomp-query") == 0;
         int trap_statx = strcmp(argv[1], "exec-inherited-statx-trap") == 0;
         int trap_openat2 = strcmp(argv[1], "exec-inherited-openat2-trap") == 0;
@@ -290,7 +310,7 @@ int main(int argc, char **argv)
             BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
             BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_prctl, 0, 3),
             BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PR_GET_SECCOMP, 0, 1),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (deny_install ? PR_SET_SECCOMP : PR_GET_SECCOMP), 0, 1),
             BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
             BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
         };
@@ -301,8 +321,8 @@ int main(int argc, char **argv)
             BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
         };
         struct sock_fprog program = {
-            deny_query ? sizeof(deny) / sizeof(deny[0]) : trap_enabled ? sizeof(trap) / sizeof(trap[0]) : sizeof(allow) / sizeof(allow[0]),
-            deny_query ? deny : trap_enabled ? trap : allow,
+            (deny_query || deny_install) ? sizeof(deny) / sizeof(deny[0]) : trap_enabled ? sizeof(trap) / sizeof(trap[0]) : sizeof(allow) / sizeof(allow[0]),
+            (deny_query || deny_install) ? deny : trap_enabled ? trap : allow,
         };
         if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 ||
             prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) != 0)
@@ -365,6 +385,33 @@ int main(int argc, char **argv)
         if (waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status)) return 37;
         if (syscall(__NR_setgroups, 0, NULL) != 0 || syscall(__NR_getgroups, 0, NULL) != 0) return 38;
         puts("guest groups isolated; setgroups, fork and exec passed");
+        return 0;
+    }
+
+    if (strcmp(argv[1], "thread-probes") == 0) {
+        /* Reproduce glibc's startup probes even on devices that allow both. */
+        struct sock_filter filter[] = {
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_set_robust_list, 1, 0),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_rseq, 0, 1),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        };
+        struct sock_fprog program = { sizeof(filter) / sizeof(filter[0]), filter };
+        if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 ||
+            prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) != 0)
+            return 100;
+        for (int i = 0; i < 2; i++) {
+            errno = 0;
+            if (syscall(__NR_set_robust_list, NULL, 0) != -1 || errno != ENOSYS)
+                return 101;
+            errno = 0;
+            if (syscall(__NR_rseq, NULL, 0, 0, 0) != -1 || errno != ENOSYS)
+                return 102;
+            if (syscall(__NR_getuid) != 0)
+                return 103;
+        }
+        puts("thread probes returned ENOSYS, uid=0");
         return 0;
     }
 

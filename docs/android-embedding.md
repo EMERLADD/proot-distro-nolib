@@ -160,7 +160,7 @@ fun createRuntime(context: Context): PdnRuntime = PdnRuntime(
 | `HOME`、`APP_HOME` | 宿主 home 目录 |
 | `APP_PREFIX` | 宿主程序数据前缀，与 Termux 的 `$PREFIX` 无关 |
 | `APP_PACKAGE` | 当前宿主包名 |
-| `PROOT_NO_SECCOMP` | 当前封装设为 `1`，保持现有 Android 适配 |
+| `PDN_ACCEL` | 默认 `auto`，ARM64 先探测继承的 seccomp 过滤器是否兼容。设为 `off` 或设置任意值的 `PROOT_NO_SECCOMP` 可强制完整跟踪 |
 
 PDN 核心使用 `PDN_ROOTFS_DIR` 和显式参数决定数据位置；`APP_*` 是现有宿主
 封装的契约。进入 guest 后，PDN 会设置 guest 的 HOME、PATH、USER 等环境。

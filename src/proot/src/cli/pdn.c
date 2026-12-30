@@ -55,6 +55,7 @@ static int fail(const char *message, const char *value)
 /* Per invocation, never read policy from a guest-controlled environment/file. */
 PdnExecRule pdn_exec_rules[PDN_EXEC_RULE_LIMIT];
 unsigned pdn_exec_rule_count;
+int pdn_auto_accel;
 
 static int policy_path(const char *path)
 {
@@ -639,7 +640,9 @@ int pdn_login(int argc, char *const argv[])
     pdn_events_login_shell(command >= argc);
     for (; command < argc; command++) args[n++] = argv[command];
     pdn_events_stage("starting");
+    pdn_auto_accel = 1;
     result = proot_main(n, args);
+    pdn_auto_accel = 0;
 #else
     result = pdn_chroot(root, rootfd, &options, &identity, argv + command);
 #endif

@@ -449,6 +449,24 @@ int translate_syscall_enter(Tracee *tracee)
 			? peek_reg(tracee, CURRENT, SYSARG_5)
 			: peek_reg(tracee, CURRENT, SYSARG_4);
 
+		/* Reuse a final lstat miss only for the same translated path.
+		 * Successful stats still require ownership and link fixups. */
+		if (tracee->allow_stat_skip && get_abi(tracee) == ABI_DEFAULT &&
+		    (syscall_number == PR_fstatat64 || syscall_number == PR_newfstatat) &&
+		    path[0] == '/' && !(flags & ~AT_SYMLINK_NOFOLLOW)) {
+			oldpath[0] = '\0';
+			tracee->missing_stat_path = oldpath;
+			status = translate_path(tracee, newpath, dirfd, path, !(flags & AT_SYMLINK_NOFOLLOW));
+			tracee->missing_stat_path = NULL;
+			if (status == 0 && tracee->allow_stat_skip && oldpath[0] &&
+			    strcmp(oldpath, newpath) == 0 && strncmp(newpath, "/proc/", 6) != 0) {
+				tracee->restart_how = PTRACE_CONT;
+				status = -ENOENT;
+			}
+			else if (status == 0)
+				status = set_sysarg_path(tracee, newpath, SYSARG_2);
+			break;
+		}
 		if ((flags & AT_SYMLINK_NOFOLLOW) != 0)
 			status = translate_path2(tracee, dirfd, path, SYSARG_2, SYMLINK);
 		else
@@ -699,6 +717,11 @@ end:
 	status2 = notify_extensions(tracee, SYSCALL_ENTER_END, status, 0);
 	if (status2 < 0)
 		status = status2;
+
+	/* Preserve translation errors and the loader_open event. */
+	if (tracee->restart_how == PTRACE_CONT && get_sysnum(tracee, ORIGINAL) == PR_openat &&
+	    (status < 0 || pdn_events_loader_active() || get_abi(tracee) != ABI_DEFAULT))
+		tracee->restart_how = PTRACE_SYSCALL;
 
 	return status;
 }

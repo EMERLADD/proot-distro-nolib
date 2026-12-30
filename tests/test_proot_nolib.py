@@ -92,6 +92,79 @@ class ProotNolibTests(unittest.TestCase):
                 self.assertIn("guest groups isolated", result.stdout)
                 self.assertNotIn("ptrace acceleration", result.stderr)
 
+    def test_experimental_inherited_traps_and_group_semantics(self):
+        env = dict(self.env, PDN_ACCEL="experimental", PDN_PROFILE="1")
+        env.pop("PROOT_NO_SECCOMP")
+        for call in ("groups", "statx", "openat2", "renameat2", "faccessat2"):
+            launcher = "exec-inherited-filter" if call == "groups" else f"exec-inherited-{call}-trap"
+            with self.subTest(call=call):
+                result = subprocess.run(
+                    [self.probe, launcher, BINARY, "-0", self.probe, call],
+                    env=env, capture_output=True, text=True, timeout=20,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("pdn-profile stops=", result.stderr)
+                if call != "groups" and "seccomp_events=0 " not in result.stderr:
+                    self.assertIn("fallbacks=1 ", result.stderr)
+
+    def test_thread_probes_preserve_acceleration(self):
+        for mode in ("default", "off", "auto", "experimental"):
+            with self.subTest(mode=mode):
+                env = dict(self.env, PDN_PROFILE="1")
+                env.pop("PROOT_NO_SECCOMP")
+                if mode != "default":
+                    env["PDN_ACCEL"] = mode
+                result = subprocess.run(
+                    [self.probe, "exec-inherited-filter", BINARY, "-0",
+                     self.probe, "thread-probes"],
+                    env=env, capture_output=True, text=True, timeout=20,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "thread probes returned ENOSYS, uid=0\n")
+                self.assertIn("fallbacks=0 ", result.stderr)
+                for call in ("set_robust_list", "rseq"):
+                    self.assertIn(f"pdn-profile trap {call}=2\n", result.stderr)
+                if mode in ("default", "off"):
+                    self.assertIn("seccomp_events=0 ", result.stderr)
+                else:
+                    self.assertRegex(result.stderr, r"seccomp_events=[1-9]")
+
+    def test_profile_is_opt_in_and_disable_has_priority(self):
+        args = ["-0", str(self.probe), "groups"]
+        plain = self.invoke(args)
+        self.assertNotIn("pdn-profile", plain.stderr)
+        env = dict(self.env, PDN_PROFILE="1", PDN_ACCEL="experimental", PROOT_NO_SECCOMP="")
+        result = self.invoke(args, env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, plain.stdout)
+        self.assertIn("seccomp_events=0 ", result.stderr)
+        self.assertRegex(result.stderr, r"pdn-profile enter getgroups=[1-9]")
+        self.assertNotIn(str(self.probe), result.stderr)
+
+    def test_auto_file_tracking_and_probe_fallback(self):
+        env = dict(self.env, PDN_PROFILE="1", PDN_ACCEL="auto")
+        env.pop("PROOT_NO_SECCOMP")
+        for launcher in ("exec-inherited-filter", "exec-denied-seccomp-install",
+                         "exec-denied-seccomp-query"):
+            with self.subTest(launcher=launcher):
+                result = subprocess.run(
+                    [self.probe, launcher, BINARY, "-0", "--kernel-release=6.17.0-pr",
+                     self.probe, "file-fast", self.tmp / "changing"],
+                    env=env, capture_output=True, text=True, timeout=20,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "files ok\n")
+                if launcher != "exec-inherited-filter":
+                    self.assertIn("filter=full stat_skip=0", result.stderr)
+                    self.assertIn("seccomp_events=0 ", result.stderr)
+                    continue
+                self.assertIn("filter=stacked", result.stderr)
+                counts = dict(re.findall(r"pdn-profile ((?:enter|exit) (?:openat|fstatat64))=(\d+)",
+                                         result.stderr))
+                self.assertGreaterEqual(int(counts["enter openat"]) - int(counts.get("exit openat", 0)), 24)
+                if "stat_skip=1" in result.stderr:
+                    self.assertGreaterEqual(int(counts["enter fstatat64"]) - int(counts["exit fstatat64"]), 12)
+
     def test_inherited_seccomp_filter_uses_full_tracing(self):
         self.assert_seccomp_fallback("exec-inherited-filter")
 
@@ -229,6 +302,10 @@ class ProotNolibTests(unittest.TestCase):
         if not Path("/tmp").is_dir():
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("/tmp", result.stderr)
+        elif not os.access("/tmp", os.W_OK | os.X_OK):
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Permission denied", result.stderr)
+            self.assertIn("PROOT_TMP_DIR", result.stderr)
         else:
             self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -264,6 +341,10 @@ class ProotNolibTests(unittest.TestCase):
         if not Path("/tmp").is_dir():
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("canonicalize /tmp", result.stderr)
+        elif not os.access("/tmp", os.W_OK | os.X_OK):
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Permission denied", result.stderr)
+            self.assertIn("PROOT_TMP_DIR", result.stderr)
         else:
             self.assertEqual(result.returncode, 0, result.stderr)
 

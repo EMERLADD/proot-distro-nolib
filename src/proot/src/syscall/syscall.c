@@ -33,6 +33,7 @@
 #include "tracee/reg.h"
 #include "tracee/mem.h"
 #include "cli/note.h"
+#include "tracee/profile.h"
 
 /**
  * Copy in @path a C string (PATH_MAX bytes max.) from the @tracee's
@@ -138,6 +139,7 @@ void translate_syscall(Tracee *tracee)
 		 * chained by PRoot.  */
 		if (tracee->chain.syscalls == NULL) {
 			save_current_regs(tracee, ORIGINAL);
+			if (pdn_profile) pdn_profile->entries[get_sysnum(tracee, CURRENT)]++;
 			status = translate_syscall_enter(tracee);
 			save_current_regs(tracee, MODIFIED);
 		}
@@ -204,6 +206,7 @@ void translate_syscall(Tracee *tracee)
 		 * chained by PRoot.  */
 		if (tracee->chain.syscalls == NULL || tracee->chain.sysnum_workaround_state == SYSNUM_WORKAROUND_PROCESS_REPLACED_CALL) {
 			tracee->chain.sysnum_workaround_state = SYSNUM_WORKAROUND_INACTIVE;
+			if (pdn_profile) pdn_profile->exits[get_sysnum(tracee, ORIGINAL)]++;
 			translate_syscall_exit(tracee);
 		}
 		else if (tracee->chain.sysnum_workaround_state == SYSNUM_WORKAROUND_PROCESS_FAULTY_CALL) {

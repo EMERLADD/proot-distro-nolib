@@ -39,7 +39,7 @@ class PdnRuntimeTest {
         assertEquals(runtime.rootfsDir.absolutePath, env["PDN_ROOTFS_DIR"])
         assertEquals(runtime.loader.absolutePath, env["PROOT_LOADER"])
         assertEquals(host.cacheDir.absolutePath, env["PROOT_TMP_DIR"])
-        assertEquals("1", env["PROOT_NO_SECCOMP"])
+        assertEquals("auto", env["PDN_ACCEL"])
         assertEquals("test.pdn.host", env["APP_PACKAGE"])
     }
 

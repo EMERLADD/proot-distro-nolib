@@ -159,6 +159,41 @@ class PdnTests(unittest.TestCase):
         self.assertEqual(result.stderr, "error\n")
         self.assertEqual(self.invoke("exec", "ubuntu", "--", "does-not-exist").returncode, 127)
 
+    def test_stat_preserves_read_only_mode_and_guest_owner(self):
+        path = self.root / "readonly"
+        path.write_text("data")
+        path.chmod(0o400)
+        (self.root / "ref").symlink_to("/readonly")
+        (self.root / "chain").symlink_to("ref")
+        (self.root / "nested").mkdir()
+        (self.root / "nested/value").write_text("data")
+        (self.root / "nested/value").chmod(0o400)
+        (self.root / "dirlink").symlink_to("/nested")
+        for mode in ("auto", "experimental"):
+            with self.subTest(mode=mode):
+                self.env["PDN_ACCEL"] = mode
+                result = self.invoke("exec", "ubuntu", "--", "/bin/busybox", "stat",
+                                     "-L", "-c", "%a %u %g %s", "/readonly", "/ref", "/chain", "/dirlink/value")
+                self.good(result, "400 0 0 4\n" * 4)
+                self.assertEqual(path.stat().st_mode & 0o777, 0o400)
+
+    def test_profile_nested_bind_and_root_lookup(self):
+        outer, inner = self.base / "outer", self.base / "inner"
+        (outer / "sub").mkdir(parents=True)
+        inner.mkdir()
+        (outer / "sub/value").write_text("shadowed")
+        (inner / "value").write_text("nested")
+        (self.root / "more").write_text("root")
+        (self.root / "alias").symlink_to("/map/sub/value")
+        self.env.update(PDN_PROFILE="1", PDN_ACCEL="experimental")
+        result = self.invoke("exec", "ubuntu", "-b", f"{outer}:/map", "-b", f"{inner}:/map/sub",
+                             "--", "/bin/sh", "-ec",
+                             "/bin/busybox cat /alias /more; /bin/busybox cat /map/sub/value")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "nestedrootnested")
+        self.assertRegex(result.stderr, r"bindings=[1-9]\d* comparisons=[1-9]")
+        self.assertNotIn("pdn-profile", result.stdout)
+
     def test_repeated_directory_and_file_binds(self):
         first, second = self.base / "Host One", self.base / "Host Two"
         first.mkdir()

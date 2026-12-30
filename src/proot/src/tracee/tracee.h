@@ -239,6 +239,8 @@ typedef struct tracee {
 
 	/* Ensure the sysexit stage is always hit under seccomp.  */
 	bool sysexit_pending;
+	bool allow_stat_skip;
+	char *missing_stat_path; /* Borrowed PATH_MAX buffer during stat translation. */
 
 	/* If true, syscall entry was handled by seccomp and next SIGTRAP | 0x80
 	 * has to be ignored as it's same syscall entry */

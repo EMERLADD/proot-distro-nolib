@@ -34,6 +34,7 @@
 #include "path/path.h"
 #include "path/canon.h"
 #include "cli/note.h"
+#include "tracee/profile.h"
 
 #include "compat.h"
 
@@ -120,12 +121,26 @@ static void print_bindings(const Tracee *tracee)
 Binding *get_binding(const Tracee *tracee, Side side, const char path[PATH_MAX])
 {
 	Binding *binding;
-	size_t path_length = strlen(path);
+	size_t path_length;
 
 	/* Sanity checks.  */
 	assert(path != NULL && path[0] == '/');
 
+	if (pdn_profile) pdn_profile->bindings++;
+	/* If no non-root guest binding can start with this byte, only /
+	 * can match. Never cache canonical paths or symlink resolution. */
+	if (side == GUEST) {
+		Bindings *list = tracee->fs->bindings.guest;
+		if (!(list->guest_initials & (UINT64_C(1) << (path[1] & 63))) &&
+		    !CIRCLEQ_EMPTY(list)) {
+			Binding *root = CIRCLEQ_LAST(list);
+			if (root->guest.length == 1 && root->guest.path[0] == '/')
+				return root;
+		}
+	}
+	path_length = strlen(path);
 	CIRCLEQ_FOREACH_(tracee, binding, side) {
+		if (pdn_profile) pdn_profile->comparisons++;
 		Comparison comparison;
 		const Path *ref;
 
@@ -383,6 +398,9 @@ static void insort_binding2(const Tracee *tracee, Binding *binding)
 	binding->need_substitution =
 		compare_paths(binding->host.path, binding->guest.path) != PATHS_ARE_EQUAL;
 
+	if (binding->guest.length > 1)
+		tracee->fs->bindings.guest->guest_initials |=
+			UINT64_C(1) << (binding->guest.path[1] & 63);
 	insort_binding(tracee, GUEST, binding);
 	insort_binding(tracee, HOST, binding);
 }

@@ -437,6 +437,10 @@ static int handle_sysenter_end(Tracee *tracee, Config *config)
 	}
 
 	case PR_openat: {
+		/* Modern kernels implement O_CLOEXEC directly. Only legacy
+		 * emulation needs the returned fd to set flags. */
+		if (tracee->restart_how == PTRACE_CONT && needs_kompat(config, KERNEL_VERSION(2,6,23)))
+			tracee->restart_how = PTRACE_SYSCALL;
 		bool modified;
 		Modif modif = {
 			.expected_release = KERNEL_VERSION(2,6,16),
@@ -968,7 +972,11 @@ static FilteredSysnum filtered_sysnums[] = {
 	{ PR_mknodat, 		0 },
 	{ PR_newfstatat, 	0 },
 	{ PR_open, 		FILTER_SYSEXIT },
-	{ PR_openat, 		FILTER_SYSEXIT },
+#if defined(ARCH_ARM64) && !defined(USERLAND)
+	{ PR_openat,		0 },
+#else
+	{ PR_openat,		FILTER_SYSEXIT },
+#endif
 	{ PR_pipe2, 		FILTER_SYSEXIT },
 	{ PR_pselect6, 		0 },
 	{ PR_readlinkat, 	0 },

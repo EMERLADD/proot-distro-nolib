@@ -19,6 +19,7 @@
 #include "syscall/chain.h"
 #include "syscall/syscall.h"
 #include "tracee/seccomp.h"
+#include "tracee/profile.h"
 #include "tracee/mem.h"
 #include "tracee/statx.h"
 #include "path/path.h"
@@ -71,7 +72,7 @@ void set_result_after_seccomp(Tracee *tracee, word_t result) {
  *
  * Return 0 to swallow signal or SIGSYS to deliver it to process.
  */
-int handle_seccomp_event(Tracee* tracee)
+int handle_seccomp_event(Tracee *tracee, bool missed_entry)
 {
 	int ret;
 
@@ -88,6 +89,37 @@ int handle_seccomp_event(Tracee* tracee)
 		VERBOSE(tracee, 1, "Couldn't fetch regs on seccomp SIGSYS");
 		return SIGSYS;
 	}
+
+#if defined(ARCH_ARM64)
+	Sysnum trapped = get_sysnum(tracee, CURRENT);
+	if (pdn_profile)
+		pdn_profile->traps[trapped]++;
+
+	/* TRAP outranks TRACE. glibc probes these two facilities at thread
+	 * startup. Their ENOSYS handlers need no entry translation and do
+	 * not modify guest memory. Keep tracing selectively in that case. */
+	if (missed_entry && (get_abi(tracee) != ABI_DEFAULT ||
+			    (trapped != PR_set_robust_list && trapped != PR_rseq))) {
+		uint32_t insn;
+		word_t pc = peek_reg(tracee, CURRENT, INSTR_POINTER);
+
+		/* Retry the unexecuted svc once with normal entry handling.
+		 * Keep the inherited filter installed throughout. */
+		tracee->seccomp = DISABLED;
+		tracee->restart_how = PTRACE_SYSCALL;
+		if (pdn_profile)
+			pdn_profile->fallbacks++;
+		VERBOSE(tracee, 1, "inherited trap: reverting to full tracing (%s)",
+			stringify_sysnum(trapped));
+		if (get_abi(tracee) != ABI_DEFAULT || pc < 4 ||
+		    read_data(tracee, &insn, pc - 4, 4) < 0 || insn != 0xd4000001)
+			return SIGSYS;
+		poke_reg(tracee, INSTR_POINTER, pc - 4);
+		return push_specific_regs(tracee, false) == 0 ? 0 : SIGSYS;
+	}
+#else
+	(void) missed_entry;
+#endif
 
 	/* Save regs so they can be restored at end of replaced call.  */
 	save_current_regs(tracee, ORIGINAL_SECCOMP_REWRITE);
@@ -738,6 +770,7 @@ static int handle_seccomp_event_common(Tracee *tracee)
 		break;
 	}
 
+	case PR_rseq:
 	case PR_set_robust_list:
 		set_result_after_seccomp(tracee, -ENOSYS);
 		break;

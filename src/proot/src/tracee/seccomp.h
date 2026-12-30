@@ -18,5 +18,5 @@ struct compat_statfs {
 
 void restart_syscall_after_seccomp(Tracee* tracee);
 void set_result_after_seccomp(Tracee *tracee, word_t result);
-int handle_seccomp_event(Tracee* tracee);
+int handle_seccomp_event(Tracee *tracee, bool missed_entry);
 void fix_and_restart_enosys_syscall(Tracee* tracee);
